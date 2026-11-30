@@ -25,9 +25,11 @@
     return false;
   }
 
-  function createScan() {
+  const originalValues = {text: node => node.data, attribute: (node, name) => node.getAttribute(name)};
+
+  function createScan(source = originalValues) {
     return {styles: new WeakMap(), inline: new WeakMap(), visibleText: new WeakMap(),
-      range: document.createRange(), roots: new Set([document]), items: []};
+      range: document.createRange(), roots: new Set([document]), items: [], source};
   }
 
   function styleOf(element, scan) {
@@ -63,10 +65,10 @@
     return /(?:flex|grid|table)/.test(style.display);
   }
 
-  function canReadText(node, scan) {
+  function canReadText(node, scan, sourceText) {
     const parent = parentInTree(node);
     if (!parent || styleOf(parent, scan).visibility !== 'visible') return false;
-    if (!node.data.trim()) return true;
+    if (!sourceText.trim() || sourceText !== node.data) return true;
     if (!scan.visibleText.has(node)) {
       scan.range.selectNodeContents(node);
       scan.visibleText.set(node, [...scan.range.getClientRects()].some(rect => rect.width > 0 && rect.height > 0));
@@ -75,15 +77,24 @@
   }
 
   function readInline(node, scan, asProse) {
-    if (node.nodeType === Node.TEXT_NODE) return canReadText(node, scan) ? node.data : '';
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = scan.source.text(node);
+      if (!canReadText(node, scan, text)) return '';
+      if (text) scan.units?.push({node, text, literal: Boolean(parentInTree(node)?.closest('code, kbd, samp'))});
+      return text;
+    }
     if (node.nodeType !== Node.ELEMENT_NODE || isHidden(node, scan)) return '';
-    if (node.localName === 'br') return ' ';
+    if (node.localName === 'br') {
+      scan.units?.push({text: '\n', literal: true});
+      return ' ';
+    }
     if (node.localName === 'code' && !asProse) return null;
     if (node.shadowRoot || node.matches('slot, input, select, textarea') ||
         (node.matches(controls) && !(asProse && node.localName === 'a'))) return null;
     const {display, position} = styleOf(node, scan);
     if ((!display.startsWith('inline') && display !== 'contents') || position === 'absolute' || position === 'fixed') return null;
-    if (!asProse && node.children.length === 0 && /^\s*[\p{N}\p{P}\p{S}]+\s*$/u.test(node.textContent)) return null;
+    if (!asProse && node.children.length === 0 && [...node.childNodes].every(child => child.nodeType === Node.TEXT_NODE) &&
+        /^\s*[\p{N}\p{P}\p{S}]+\s*$/u.test([...node.childNodes].map(scan.source.text).join(''))) return null;
     let text = '';
     for (const child of node.childNodes) {
       const part = readInline(child, scan, asProse);
@@ -114,16 +125,20 @@
       ? 'inline' : 'block';
   }
 
-  function nativeCaption(element) {
-    if (!element.matches('input, textarea, select')) return '';
+  function nativeSource(element, source) {
     if (element.localName === 'select') {
-      return !element.multiple && element.size <= 1 ? element.selectedOptions[0]?.label || '' : '';
+      const option = !element.multiple && element.size <= 1 && element.selectedOptions[0];
+      if (option) return {node: option, attribute: 'label', text: source.attribute(option, 'label') ?? option.textContent};
+      return null;
     }
     if (element.matches('input[type="button" i], input[type="submit" i], input[type="reset" i]')) {
-      return element.getAttribute('value') || '';
+      return {node: element, attribute: 'value', text: source.attribute(element, 'value') || '',
+        preserveValue: element.type === 'submit'};
     }
-    if (element.matches(':placeholder-shown')) return element.getAttribute('placeholder') || '';
-    return '';
+    if (element.matches(':placeholder-shown')) {
+      return {node: element, attribute: 'placeholder', text: source.attribute(element, 'placeholder') || ''};
+    }
+    return null;
   }
 
   function walkChildren(container, scan) {
@@ -139,7 +154,7 @@
       if (original) {
         const first = parts[0];
         const element = first.nodeType === Node.ELEMENT_NODE ? first : parentInTree(first);
-        scan.items.push({key: first, element, original, mode: modeFor(element, scan), after: parts.at(-1), parts});
+        scan.items.push({key: first, element, original, mode: modeFor(element, scan), after: parts.at(-1), parts, asProse: allowProse});
       }
       parts = [];
       raw = '';
@@ -184,7 +199,7 @@
     }
     if (element.matches('input, textarea, select')) {
       if (styleOf(element, scan).visibility === 'visible') {
-        const original = originalText(nativeCaption(element));
+        const original = originalText(nativeSource(element, scan.source)?.text || '');
         if (original) scan.items.push({key: element, element, original, mode: 'inline', after: element, native: true});
       }
       return;
@@ -192,7 +207,7 @@
     if (element.localName === 'code') return;
 
     const asProse = element.matches(prose) && !isInlineRegion(element, scan);
-    const hasDirectText = [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.data.trim());
+    const hasDirectText = [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && scan.source.text(node).trim());
     const childStylesMatter = layoutSeparatesChildren(styleOf(element, scan)) && element.childElementCount > 0;
     const anchoredLabel = !hasDirectText && !element.matches('p, blockquote, [role="paragraph"]') &&
       [...element.children].some(child => child.matches(controls));
@@ -206,27 +221,38 @@
     walkChildren(element, scan);
   }
 
-  function isCurrent(item) {
+  function isCurrent(item, source) {
     const {element, original, after, parts, asProse, native} = item;
     if (!element.isConnected || (after && !after.isConnected)) return false;
-    const scan = createScan();
+    const scan = createScan(source);
     let child = element;
     for (let current = element; current; current = parentInTree(current)) {
       if (isHidden(current, scan)) return false;
       if (current.localName === 'details' && !current.open && child.localName !== 'summary') return false;
       child = current;
     }
-    if (native) return styleOf(element, scan).visibility === 'visible' && originalText(nativeCaption(element)) === original;
+    if (native) return styleOf(element, scan).visibility === 'visible' && originalText(nativeSource(element, scan.source)?.text || '') === original;
     if (!parts) return readGroup(element, scan, asProse) === original;
     if (!parts.every(node => node.isConnected && node.parentNode === after.parentNode)) return false;
-    return originalText(parts.map(node => readInline(node, scan, Boolean(parentInTree(node)?.matches(prose))) || '').join('')) === original;
+    return originalText(parts.map(node => readInline(node, scan, asProse) || '').join('')) === original;
   }
 
-  function collect() {
-    const scan = createScan();
+  function sourceUnits(item, source) {
+    const scan = createScan(source);
+    if (item.native) {
+      const unit = nativeSource(item.element, scan.source);
+      return unit ? [unit] : [];
+    }
+    scan.units = [];
+    for (const node of item.parts || item.element.childNodes) readInline(node, scan, item.asProse);
+    return scan.units;
+  }
+
+  function collect(source) {
+    const scan = createScan(source);
     if (document.body && !isHidden(document.documentElement, scan)) walkElement(document.body, scan);
     return {items: scan.items, roots: [...scan.roots]};
   }
 
-  globalThis.duizhaoPageText = {collect, isCurrent, isOwn};
+  globalThis.duizhaoPageText = {collect, isCurrent, isOwn, sourceUnits};
 })();

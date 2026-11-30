@@ -12,13 +12,38 @@
     [hidden] { display: none !important; }
     button { font: inherit; cursor: pointer; }
     button:focus-visible { outline: 3px solid #79caab; outline-offset: 3px; }
-    .ball, .dot, .panel { position: fixed; pointer-events: auto; }
+    .page-dock { position: fixed; inset: auto 16px max(84px, calc(env(safe-area-inset-bottom) + 64px)) auto;
+      pointer-events: none; }
+    .ball, .page-settings, .page-settings-toggle { pointer-events: auto; }
+    .dot, .panel { position: fixed; pointer-events: auto; }
     .ball, .dot { display: grid; place-items: center; padding: 0; border-radius: 999px;
       color: #fff; background: #22664f; border: 1px solid #ecf7ee; box-shadow: 0 4px 15px #10392e44; }
     .ball:hover, .dot:hover { background: #174938; }
-    .ball { width: 46px; height: 46px; inset: auto 16px max(84px, calc(env(safe-area-inset-bottom) + 64px)) auto;
-      font-size: 21px; font-weight: 750; }
+    .ball { width: 46px; height: 46px; font-size: 21px; font-weight: 750; }
     .ball[data-state='translating'] { background: #173e32; }
+    .page-settings { position: absolute; right: 0; bottom: 100%; padding-bottom: 9px;
+      width: min(218px, calc(100vw - 32px)); }
+    .page-settings-card { padding: 10px; border: 1px solid #cbd9ce; border-radius: 12px;
+      background: #fbfaf5; box-shadow: 0 8px 28px #10392e36; }
+    .page-settings-header { display: flex; gap: 6px; align-items: baseline;
+      justify-content: space-between; margin-bottom: 8px; }
+    .page-settings-header strong { color: #204937; font-size: 13px; }
+    .page-settings-header span { color: #526c61; font-size: 11px; }
+    .page-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px;
+      padding: 3px; background: #eaf0e7; border-radius: 8px; }
+    .page-mode-choice { position: relative; text-align: center; color: #365b4b; font-size: 12px; font-weight: 650; }
+    .page-mode { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+    .page-mode-choice span { display: grid; min-height: 32px; padding: 2px; place-items: center;
+      border: 1px solid transparent; border-radius: 6px; }
+    .page-mode:hover + span { background: #e0ebe0; }
+    .page-mode:checked + span { color: #194e37; border-color: #b6cdbd; background: #fbfaf5; }
+    .page-mode:focus-visible + span { outline: 2px solid #348768; outline-offset: -2px; }
+    .page-settings-toggle { display: none; position: absolute; top: calc(100% + 7px); right: 0;
+      min-width: 46px; min-height: 35px; border: 1px solid #cbd9ce; border-radius: 8px;
+      background: #fbfaf5; color: #245140; font-size: 12px; box-shadow: 0 4px 14px #10392e26; }
+    @media (hover: none), (pointer: coarse) {
+      .page-settings-toggle { display: block; }
+    }
     .dot { width: 26px; height: 26px; font-size: 12px; font-weight: 750; }
     .progress { position: fixed; inset: auto 70px max(91px, calc(env(safe-area-inset-bottom) + 71px)) auto;
       padding: 5px 9px; max-width: min(72vw, 250px); border: 1px solid #cbd9ce; border-radius: 8px;
@@ -115,7 +140,7 @@
     return node.nodeValue.slice(Math.max(0, range.startOffset - 155), range.startOffset + 240).trim();
   }
 
-  function create({togglePage, request, splitText}) {
+  function create({togglePage, request, splitText, onPageModeChange}) {
     const host = createElement('div');
     host.dataset.duizhao = 'floating';
     // The fixed controls use the viewport. Keep their transparent container from covering embedded pages.
@@ -124,7 +149,37 @@
     const root = host.attachShadow({mode: 'closed'});
     root.adoptedStyleSheets = [css];
 
+    const pageDock = createElement('div', 'page-dock');
     const ball = createElement('button', 'ball', '译');
+    const pageSettingsToggle = createElement('button', 'page-settings-toggle', '设置');
+    const pageSettings = createElement('section', 'page-settings');
+    const pageSettingsCard = createElement('div', 'page-settings-card');
+    const pageSettingsHeader = createElement('header', 'page-settings-header');
+    const pageSettingsTitle = createElement('strong', '', '网页翻译');
+    const pageModes = createElement('div', 'page-modes');
+    const modeInputs = new Map();
+    pageSettings.id = 'page-translation-settings';
+    pageSettingsTitle.id = 'page-translation-settings-title';
+    pageSettings.setAttribute('aria-labelledby', pageSettingsTitle.id);
+    pageSettingsToggle.type = 'button';
+    pageSettingsToggle.setAttribute('aria-label', '网页翻译设置');
+    pageSettingsToggle.setAttribute('aria-controls', pageSettings.id);
+    pageModes.setAttribute('role', 'radiogroup');
+    pageModes.setAttribute('aria-label', '显示方式');
+    for (const [mode, text] of [['bilingual', '保留原文'], ['replacement', '仅显示中文']]) {
+      const label = createElement('label', 'page-mode-choice');
+      const input = createElement('input', 'page-mode');
+      input.type = 'radio';
+      input.name = 'page-translation-mode';
+      input.value = mode;
+      label.append(input, createElement('span', '', text));
+      pageModes.append(label);
+      modeInputs.set(mode, input);
+    }
+    pageSettingsHeader.append(pageSettingsTitle, createElement('span', '', '仅翻译英文'));
+    pageSettingsCard.append(pageSettingsHeader, pageModes);
+    pageSettings.append(pageSettingsCard);
+    pageDock.append(ball, pageSettingsToggle, pageSettings);
     const progress = createElement('span', 'progress');
     const dot = createElement('button', 'dot', '译');
     const panel = createElement('section', 'panel');
@@ -153,7 +208,7 @@
     headerActions.append(grammarAction, close);
     header.append(heading, headerActions);
     panel.append(header, details);
-    root.append(ball, progress, dot, panel);
+    root.append(pageDock, progress, dot, panel);
     panel.hidden = dot.hidden = progress.hidden = true;
 
     let selection;
@@ -164,6 +219,8 @@
     let selectionFrame;
     let draggingSelection = false;
     let grammarView;
+    let settingsCloseTimer;
+    let pointerOverSettings = false;
 
     function place() {
       if (draggingSelection && !activeSelection) {
@@ -359,9 +416,19 @@
       if (host.parentElement !== parent) parent.append(host);
     }
 
+    function setPageSettingsOpen(open) {
+      clearTimeout(settingsCloseTimer);
+      pageSettings.hidden = !open;
+      pageSettingsToggle.setAttribute('aria-expanded', String(open));
+    }
+
+    function setPageMode(mode) {
+      (modeInputs.get(mode) || modeInputs.get('bilingual')).checked = true;
+    }
+
     function enable() {
       mount();
-      ball.hidden = false;
+      pageDock.hidden = ball.hidden = false;
       progress.hidden = ball.dataset.state !== 'translating';
       if (listening) return;
       listening = new AbortController();
@@ -369,6 +436,7 @@
       document.addEventListener('selectionchange', scheduleSelection, opts);
       document.addEventListener('pointerdown', event => {
         if (event.composedPath().includes(host)) return;
+        setPageSettingsOpen(false);
         pressedSelection = undefined;
         draggingSelection = event.isPrimary && event.button === 0;
         if (activeSelection) closePanel();
@@ -394,7 +462,9 @@
       selection = undefined;
       pressedSelection = undefined;
       closePanel();
-      dot.hidden = ball.hidden = progress.hidden = true;
+      pointerOverSettings = false;
+      setPageSettingsOpen(false);
+      pageDock.hidden = dot.hidden = ball.hidden = progress.hidden = true;
       host.remove();
     }
 
@@ -408,11 +478,40 @@
       progress.textContent = total ? `已处理 ${completed} / ${total} 处文字` : '正在读取页面…';
     }
 
-    ball.hidden = true;
+    pageDock.hidden = ball.hidden = true;
+    setPageSettingsOpen(false);
+    setPageMode('bilingual');
     updatePage('ready');
     ball.addEventListener('click', togglePage);
+    pageDock.addEventListener('pointerenter', event => {
+      if (event.pointerType === 'touch') return;
+      pointerOverSettings = true;
+      setPageSettingsOpen(true);
+    });
+    pageDock.addEventListener('pointerleave', event => {
+      if (event.pointerType === 'touch') return;
+      pointerOverSettings = false;
+      if (pageDock.contains(root.activeElement) && root.activeElement.matches(':focus-visible')) return;
+      settingsCloseTimer = setTimeout(() => setPageSettingsOpen(false), 150);
+    });
+    pageDock.addEventListener('focusin', event => {
+      if (event.target.matches(':focus-visible')) setPageSettingsOpen(true);
+    });
+    pageDock.addEventListener('focusout', event => {
+      if (!pointerOverSettings && !pageDock.contains(event.relatedTarget)) setPageSettingsOpen(false);
+    });
+    pageDock.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || pageSettings.hidden) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (pageSettings.contains(root.activeElement)) ball.focus({preventScroll: true});
+      setPageSettingsOpen(false);
+    });
+    pageSettingsToggle.addEventListener('click', () => setPageSettingsOpen(pageSettings.hidden));
+    pageModes.addEventListener('change', event => onPageModeChange?.(event.target.value));
     dot.addEventListener('pointerdown', event => {
       if (!event.isPrimary || event.button !== 0) return;
+      setPageSettingsOpen(false);
       pressedSelection = selection;
       event.preventDefault();
     });
@@ -429,7 +528,7 @@
     });
     close.addEventListener('click', () => closePanel(true));
     panel.addEventListener('keydown', event => { if (event.key === 'Escape') closePanel(true); });
-    return {enable, disable, openSelection, updatePage, get enabled() { return Boolean(listening); }};
+    return {enable, disable, openSelection, updatePage, setPageMode, get enabled() { return Boolean(listening); }};
   }
 
   globalThis.duizhaoFloating = {create};

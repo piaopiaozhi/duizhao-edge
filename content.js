@@ -1,11 +1,16 @@
 (() => {
-  if (globalThis.duizhaoPage || !globalThis.duizhaoPageText || !globalThis.duizhaoFloating) return;
+  if (globalThis.duizhaoPage || !globalThis.duizhaoPageText || !globalThis.duizhaoFloating || !globalThis.duizhaoWebTerms) return;
   globalThis.duizhaoPage = true;
 
   const topFrame = window.top === window;
   const pageText = globalThis.duizhaoPageText;
+  const controlLabels = globalThis.duizhaoControlLabel;
+  const {englishSegments} = globalThis.duizhaoWebTerms;
   const translations = new Map();
   const translatedText = new Map();
+  const loaders = new Set();
+  const replacements = new WeakMap();
+  const localWrites = new WeakMap();
   const pageSheet = new CSSStyleSheet();
   pageSheet.replaceSync(`
     :host { all: initial; color: #153b32; font: 14px/1.5 system-ui, sans-serif; }
@@ -26,6 +31,11 @@
     :host([hidden]) { display: none !important; }
     span { font: inherit; color: inherit; white-space: inherit; overflow-wrap: anywhere; }
     :host([data-placement='block']) span { white-space: pre-wrap; }
+    .spinner { display: inline-block; box-sizing: border-box; width: .8em; height: .8em;
+      vertical-align: -.04em; border: 2px solid currentColor; border-inline-end-color: transparent;
+      border-radius: 50%; opacity: .68; animation: spin .72s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
   `);
   const videoSheet = new CSSStyleSheet();
   videoSheet.replaceSync(`
@@ -42,6 +52,9 @@
   let pagePaused = false;
   let pageTarget;
   let pageProfileKey;
+  let pageMode = 'bilingual';
+  let modeChanged = false;
+  let pageSettingsReady;
   let frameRevision = 0;
   let scanTimer;
   let scrollTimer;
@@ -56,11 +69,14 @@
   let captionBlocked = false;
   let captionTarget;
   const videoCache = new Map();
-  const floating = topFrame ? globalThis.duizhaoFloating.create({togglePage, request, splitText}) : null;
+  const floating = topFrame ? globalThis.duizhaoFloating.create({togglePage, request, splitText, onPageModeChange: choosePageMode}) : null;
   const presentationAttributes = new Set(['class', 'style', 'hidden', 'inert', 'open', 'placeholder', 'selected', 'value', 'label', 'type']);
   const pageObserver = new MutationObserver(records => {
     if (records.some(record => {
       if (pageText.isOwn(record.target)) return false;
+      const written = localWrites.get(record.target);
+      if (written && written.attribute === record.attributeName &&
+          readValue(record.target, written.attribute) === written.value) return false;
       if (record.type === 'childList') return [...record.addedNodes, ...record.removedNodes].some(node => !pageText.isOwn(node));
       if (record.type === 'attributes') {
         const name = record.attributeName;
@@ -126,13 +142,112 @@
     return response;
   }
 
-  function appendTranslation(item, value) {
-    const {key, element, original, mode, after} = item;
-    if (!pageText.isCurrent(item)) return;
-    let host;
-    if (value.replace(/\s+/g, ' ').trim() !== original) {
+  const readValue = (node, attribute) => attribute ? node.getAttribute(attribute) : node.data;
+  function originalValue(node, attribute = null) {
+    const current = readValue(node, attribute);
+    const prior = replacements.get(node);
+    return prior?.attribute === attribute && current === prior.value ? prior.original : current;
+  }
+  const pageSource = {text: node => originalValue(node), attribute: originalValue};
+
+  function writeValue(node, attribute, value) {
+    if (readValue(node, attribute) === value) return;
+    localWrites.set(node, {attribute, value});
+    if (!attribute) node.data = value;
+    else if (value === null) node.removeAttribute(attribute);
+    else node.setAttribute(attribute, value);
+  }
+
+  function restoreRecord(record) {
+    if (record.preserveValue) controlLabels?.hide(record.item.element);
+    for (const {node} of record.units) {
+      const replacement = node && replacements.get(node);
+      if (replacement?.record !== record) continue;
+      const {attribute, original, value} = replacement;
+      replacements.delete(node);
+      if (readValue(node, attribute) === value) writeValue(node, attribute, original);
+    }
+  }
+
+  function showRecord(record) {
+    const replace = pageVisible && pageMode === 'replacement';
+    const label = record.preserveValue && record.units[0];
+    const replacedLabel = replace && label && record.host && readValue(label.node, label.attribute) === label.text &&
+      controlLabels?.show(record.item.element, label.value);
+    if (record.host) record.host.hidden = !pageVisible || (replace && (!record.preserveValue || replacedLabel));
+    if (!replace) {
+      restoreRecord(record);
+      return;
+    }
+    if (record.preserveValue) return;
+    for (const {node, text, attribute = null, value} of record.units) {
+      if (!node?.isConnected || value === text) continue;
+      const owned = replacements.get(node);
+      const current = readValue(node, attribute);
+      if (owned?.record === record || current !== (attribute === 'label' ? record.label : text)) continue;
+      replacements.set(node, {record, attribute, original: current, value});
+      writeValue(node, attribute, value);
+    }
+  }
+
+  function removeRecord(record) {
+    restoreRecord(record);
+    record.host?.remove();
+  }
+
+  function pagePlan(item) {
+    const parts = [];
+    const sources = pageText.sourceUnits(item, pageSource);
+    const runs = [];
+    for (const source of sources) {
+      const previous = runs.at(-1)?.at(-1);
+      if (source.node?.nodeType === Node.TEXT_NODE && !source.literal && previous?.node?.nextSibling === source.node && !previous.literal) {
+        runs.at(-1).push(source);
+      } else {
+        runs.push([source]);
+      }
+    }
+    const units = runs.map(run => {
+      const {node, literal} = run[0];
+      const original = run.map(source => source.text).join('');
+      if (literal) return {run, original, slices: [original]};
+      const context = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement || item.element;
+      const slices = englishSegments(original, context).flatMap(({text, translate}) => {
+        if (!translate || !text.trim()) return [text];
+        const start = text.match(/^\s*/u)[0];
+        const end = text.match(/\s*$/u)[0];
+        const segments = splitText(text.trim().replace(/\s+/gu, ' '));
+        const offset = parts.length;
+        parts.push(...segments);
+        return [start, {offset, count: segments.length}, end];
+      });
+      return {run, original, slices};
+    });
+    return {item, sources, units, parts, cacheKey: JSON.stringify(parts)};
+  }
+
+  function sameUnits(first, second) {
+    return first.length === second.length && first.every(({node, text, attribute, preserveValue}, index) => {
+      const next = second[index];
+      return node === next.node && text === next.text && attribute === next.attribute && preserveValue === next.preserveValue;
+    });
+  }
+
+  function appendTranslation(plan, values) {
+    const {item} = plan;
+    const {key, element, mode, after} = item;
+    if (!pageText.isCurrent(item, pageSource) || !sameUnits(plan.sources, pageText.sourceUnits(item, pageSource))) return;
+    const units = plan.units.flatMap(unit => {
+      const value = unit.slices.map(slice => typeof slice === 'string' ? slice :
+        values.slice(slice.offset, slice.offset + slice.count).join(' ')).join('');
+      return unit.run.map((source, index) => ({...source, value: value === unit.original ? source.text : index ? '' : value}));
+    });
+    const record = {item, units, preserveValue: units.some(unit => unit.preserveValue),
+      label: item.native && units[0]?.attribute === 'label' ? units[0].node.getAttribute('label') : null};
+    if (units.some(unit => unit.value !== unit.text)) {
       const view = createHost('span', translationSheet);
-      host = view.host;
+      const {host} = view;
+      record.host = host;
       host.dataset.duizhao = 'translation';
       host.dataset.placement = mode;
       host.lang = pageTarget || '';
@@ -152,18 +267,61 @@
         }
       }
       const text = document.createElement('span');
-      text.textContent = value;
+      text.textContent = units.map(unit => unit.value).join('').trim();
       view.root.append(text);
       if (after) after.after(host);
       else element.append(host);
     }
-    translations.set(key, {original, mode, after, host});
+    translations.set(key, record);
+    showRecord(record);
+  }
+
+  function loadItems(chunk) {
+    const hosts = [];
+    for (const group of new Set(chunk.map(part => part.group))) {
+      for (const {item} of group.plans) {
+        if (!pageText.isCurrent(item, pageSource)) continue;
+        const {host, root} = createHost('span', translationSheet);
+        host.dataset.duizhao = 'page-loading';
+        host.dataset.placement = 'inline';
+        host.setAttribute('aria-label', '正在翻译');
+        host.setAttribute('role', 'status');
+        const spinner = document.createElement('span');
+        spinner.className = 'spinner';
+        spinner.setAttribute('aria-hidden', 'true');
+        root.append(spinner);
+        if (item.after) item.after.after(host);
+        else item.element.append(host);
+        hosts.push(host);
+        loaders.add(host);
+      }
+    }
+    return () => {
+      for (const host of hosts) {
+        host.remove();
+        loaders.delete(host);
+      }
+    };
+  }
+
+  function applyPageMode(mode) {
+    if (!['bilingual', 'replacement'].includes(mode) || pageMode === mode) return;
+    pageMode = mode;
+    floating?.setPageMode(mode);
+    translations.forEach(showRecord);
+  }
+
+  function choosePageMode(mode) {
+    modeChanged = true;
+    applyPageMode(mode);
+    chrome.runtime.sendMessage({type: 'setPageTranslationMode', mode: pageMode}).catch(() => {});
+    publishFrameState(pagePaused ? 'paused' : pageVisible ? 'active' : 'hidden');
   }
 
   function publishFrameState(state) {
     if (!topFrame) return;
     chrome.runtime.sendMessage({type: 'syncFramePageState', state, target: pageTarget, profileKey: pageProfileKey,
-      revision: ++frameRevision}).catch(() => {});
+      mode: pageMode, revision: ++frameRevision}).catch(() => {});
   }
 
   function stopPage(state, announce = true) {
@@ -176,7 +334,9 @@
     clearTimeout(scrollTimer);
     scanTimer = undefined;
     scanPending = false;
-    if (!pageVisible) translations.forEach(({host}) => { if (host) host.hidden = true; });
+    loaders.forEach(host => host.remove());
+    loaders.clear();
+    if (!pageVisible) translations.forEach(showRecord);
     floating?.updatePage(pagePaused ? 'paused' : 'ready');
     if (topFrame && announce) {
       publishFrameState(state);
@@ -209,46 +369,54 @@
     if (!automatic) floating?.updatePage('translating');
     try {
       const config = !automatic && profileKey === undefined ? await chrome.runtime.sendMessage({type: 'getPageTarget'}) : null;
-      const requestedTarget = target || config?.target || pageTarget;
+      if (pageSettingsReady) await pageSettingsReady;
+      const selectedTarget = target || config?.target || pageTarget;
+      const requestedTarget = selectedTarget === 'zh-TW' ? 'zh-TW' : 'zh-CN';
       const requestedProfileKey = profileKey ?? config?.profileKey ?? pageProfileKey;
       if (run !== pageRun) return;
       if (pageTarget !== requestedTarget || pageProfileKey !== requestedProfileKey) {
-        translations.forEach(({host}) => host?.remove());
+        translations.forEach(removeRecord);
         translations.clear();
         translatedText.clear();
         pageTarget = requestedTarget;
         pageProfileKey = requestedProfileKey;
       }
       if (!automatic) publishFrameState('active');
-      const {items, roots} = pageText.collect();
+      const {items, roots} = pageText.collect(pageSource);
       pageObserver.disconnect();
       for (const root of roots) {
         pageObserver.observe(root, {subtree: true, childList: true, characterData: true, attributes: true});
       }
       const byKey = new Map(items.map(item => [item.key, item]));
-      for (const [key, {original, mode, after, host}] of translations) {
+      for (const [key, record] of translations) {
         const item = byKey.get(key);
         const container = item?.after ? item.after.parentNode : item?.element;
-        if (!item || item.original !== original || item.mode !== mode || item.after !== after || (host && host.parentNode !== container)) {
-          host?.remove();
+        if (!item || item.original !== record.item.original || item.mode !== record.item.mode || item.after !== record.item.after ||
+            (record.host && record.host.parentNode !== container) ||
+            record.units.some(unit => unit.node && !unit.node.isConnected) ||
+            (item.native && !sameUnits(record.units, pageText.sourceUnits(item, pageSource)))) {
+          removeRecord(record);
           translations.delete(key);
-        } else if (host) host.hidden = false;
+        } else showRecord(record);
       }
       const visible = [];
       const elsewhere = [];
       for (const item of items) {
         if (translations.has(item.key)) continue;
-        if (translatedText.has(item.original)) {
-          appendTranslation(item, translatedText.get(item.original));
+        const plan = pagePlan(item);
+        if (!plan.parts.length) continue;
+        if (translatedText.has(plan.cacheKey)) {
+          appendTranslation(plan, translatedText.get(plan.cacheKey));
           continue;
         }
         const {top, bottom, left, right} = item.element.getBoundingClientRect();
-        (bottom > 0 && top < innerHeight && right > 0 && left < innerWidth ? visible : elsewhere).push(item);
+        (bottom > 0 && top < innerHeight && right > 0 && left < innerWidth ? visible : elsewhere).push(plan);
       }
       const groups = new Map();
-      for (const item of visible.concat(elsewhere)) {
-        if (!groups.has(item.original)) groups.set(item.original, {items: [], parts: splitText(item.original), values: []});
-        groups.get(item.original).items.push(item);
+      for (const plan of visible.concat(elsewhere)) {
+        const {cacheKey, parts} = plan;
+        if (!groups.has(cacheKey)) groups.set(cacheKey, {cacheKey, plans: [], parts, values: []});
+        groups.get(cacheKey).plans.push(plan);
       }
       const total = visible.length + elsewhere.length;
       if (!total) {
@@ -274,16 +442,21 @@
           size += next.text.length;
           chunk.push(next);
         }
-        const response = await request(chunk.map(item => item.text), undefined, pageTarget, 'webpage', pageProfileKey);
+        const clearLoaders = loadItems(chunk);
+        let response;
+        try {
+          response = await request(chunk.map(item => item.text), 'en', pageTarget, 'webpage', pageProfileKey);
+        } finally {
+          clearLoaders();
+        }
         if (run !== pageRun) return;
         chunk.forEach(({group}, part) => {
           group.values.push(response.translations[part]);
           if (group.values.length === group.parts.length) {
-            const value = group.values.join(' ');
-            translatedText.set(group.items[0].original, value);
+            translatedText.set(group.cacheKey, group.values);
             if (translatedText.size > 800) translatedText.delete(translatedText.keys().next().value);
-            group.items.forEach(item => appendTranslation(item, value));
-            complete += group.items.length;
+            group.plans.forEach(plan => appendTranslation(plan, group.values));
+            complete += group.plans.length;
           }
         });
         progress();
@@ -412,9 +585,10 @@
   let embeddedState;
   let embeddedVisible = false;
 
-  function receiveEmbeddedState({state, target, revision, profileKey}) {
+  function receiveEmbeddedState({state, target, revision, profileKey, mode}) {
     if (!Number.isSafeInteger(revision) || revision < (embeddedState?.revision ?? -1)) return;
     embeddedState = {state, target, revision, profileKey};
+    applyPageMode(mode);
     applyEmbeddedState();
   }
 
@@ -456,7 +630,7 @@
     }
     if (type === 'readFramePageState') {
       respond({state: pagePaused ? 'paused' : pageVisible ? 'active' : 'hidden', target: pageTarget,
-        revision: frameRevision, profileKey: pageProfileKey});
+        revision: frameRevision, profileKey: pageProfileKey, mode: pageMode});
       return;
     }
     if (type === 'pageTranslate') void translatePage();
@@ -480,7 +654,8 @@
   });
 
   if (topFrame) {
-    chrome.runtime.sendMessage({type: 'getFloatingStatus'}).then(response => {
+    pageSettingsReady = chrome.runtime.sendMessage({type: 'getFloatingStatus'}).then(response => {
+      if (!modeChanged && response?.ok) applyPageMode(response.mode);
       if (!floatingChanged && response?.ok && response.enabled) floating.enable();
     }).catch(() => {});
   } else {

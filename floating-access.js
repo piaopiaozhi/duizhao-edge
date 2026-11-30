@@ -1,5 +1,5 @@
 export const floatingOrigins = ['https://*/*', 'http://*/*'];
-export const contentFiles = ['page-text.js', 'grammar-view.js', 'floating.js', 'content.js'];
+export const contentFiles = ['web-terms.js', 'page-text.js', 'page-control-label.js', 'grammar-view.js', 'floating.js', 'content.js'];
 const registrationId = 'duizhao-floating';
 const frameOptions = {allFrames: true, matchOriginAsFallback: true};
 let pendingSync = Promise.resolve();
@@ -21,18 +21,18 @@ export async function runPageCommand(tabId, type) {
   return chrome.tabs.sendMessage(tabId, {type}, {frameId: 0});
 }
 
-export async function broadcastFramePageState(tabId, state, target, revision, profileKey) {
+export async function broadcastFramePageState(tabId, state, target, revision, profileKey, mode) {
   try {
-    await chrome.tabs.sendMessage(tabId, {type: 'applyFramePageState', state, target, revision, profileKey});
+    await chrome.tabs.sendMessage(tabId, {type: 'applyFramePageState', state, target, revision, profileKey, mode});
   } catch {
     // A tab can have no reachable embedded documents, or close during dispatch.
   }
 }
 
 export async function getFloatingStatus() {
-  const {floatingEnabled} = await chrome.storage.local.get('floatingEnabled');
+  const {floatingEnabled, pageTranslationMode} = await chrome.storage.local.get(['floatingEnabled', 'pageTranslationMode']);
   const enabled = floatingEnabled === true && await chrome.permissions.contains({origins: floatingOrigins});
-  return {enabled};
+  return {enabled, mode: pageTranslationMode === 'replacement' ? 'replacement' : 'bilingual'};
 }
 
 async function notifyTabs(enabled) {
