@@ -2,6 +2,7 @@
   if (globalThis.duizhaoFloating) return;
 
   const grammarLimit = 3500;
+  const subordinator = /\b(?:although|because|though|unless|if|when|whenever|while|until|before|after|since|whereas|whether|which|whose|whom|who|that|as soon as|as long as)\b/iu;
   const wordSegmenter = new Intl.Segmenter(undefined, {granularity: 'word'});
   const sentenceSegmenter = new Intl.Segmenter(undefined, {granularity: 'sentence'});
   const css = new CSSStyleSheet();
@@ -75,8 +76,7 @@
     for (const part of wordSegmenter.segment(text)) {
       if (part.isWordLike && ++words >= 18) return true;
     }
-    return words >= 9 && (/[,，;；:：—–]/u.test(text) ||
-      /\b(?:although|because|though|unless|whereas|whether|which|whose|whom|who|that|even if)\b/iu.test(text));
+    return (words >= 6 && subordinator.test(text)) || (words >= 9 && /[,，;；:：—–]/u.test(text));
   }
 
   function grammarSentences(text) {
@@ -263,9 +263,11 @@
       panel.removeAttribute('data-grammar');
     }
 
-    function addGrammarAction(text, current) {
+    function addGrammarAction(text, current, translation, target) {
       const sentences = grammarSentences(text);
       if (!sentences.length || !globalThis.duizhaoGrammarView) return;
+      const wholeSelection = sentences[0] === text.trim().replace(/\s+/gu, ' ');
+      const priorMeaning = wholeSelection && /^zh(?:-|$)/i.test(target || '') ? translation : '';
       const translated = [...details.childNodes];
       let translationPosition = 0;
       grammarAction.hidden = false;
@@ -278,7 +280,11 @@
         details.removeAttribute('aria-live');
         if (!grammarView) {
           grammarView = globalThis.duizhaoGrammarView.create({
-            sentences, onAnalyze: analyzeGrammar,
+            sentences,
+            async onAnalyze(sentence) {
+              const result = await analyzeGrammar(sentence);
+              return result.meaning || !priorMeaning ? result : {...result, meaning: priorMeaning};
+            },
             async onLookup(word, sentence, offset = sentence.indexOf(word)) {
               const context = sentence.slice(Math.max(0, offset - 155), Math.max(0, offset) + 240);
               const result = await chrome.runtime.sendMessage({type: 'lookupWord', word, context});
@@ -336,8 +342,9 @@
           details.replaceChildren();
           renderDictionary(result);
         } else {
-          showTranslation(text, result.translations.join('\n'));
-          if (isComplexSentence(text)) addGrammarAction(text, current);
+          const translation = result.translations.join('\n');
+          showTranslation(text, translation);
+          if (isComplexSentence(text)) addGrammarAction(text, current, translation, result.target);
         }
       } catch (error) {
         if (current !== run) return true;

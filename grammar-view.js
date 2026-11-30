@@ -22,7 +22,7 @@
     button:focus-visible, select:focus-visible, [role="button"]:focus-visible {
       outline: 2px solid #287a60; outline-offset: 2px;
     }
-    p, h3, h4, ul { margin: 0; }
+    p, h3, ul, dl, dd { margin: 0; }
     .viewer { display: grid; gap: 12px; }
     .toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 7px; }
     .toolbar button, .toolbar select, .word-mode {
@@ -81,24 +81,39 @@
       text-underline-offset: 4px;
     }
     .word-button:hover, .word-button[aria-pressed="true"] { background: #d9ece0; }
-    .explanation { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+    .reading-notes {
+      display: grid; gap: 7px; padding-top: 8px; margin-top: 3px; border-top: 1px solid #dce6db;
+    }
+    .note-row { display: grid; grid-template-columns: 6em minmax(0, 1fr); gap: 7px; align-items: baseline; }
+    .note-row dt { color: #3c6653; font-size: 11px; font-weight: 700; }
+    .meaning { color: #1e3b2e; font-size: 15px; font-weight: 670; overflow-wrap: anywhere; }
+    .explanation { color: #455f52; font-size: 13px; overflow-wrap: anywhere; }
     .components { display: grid; gap: 6px; }
     .components h3 { color: #3d5c4e; font-size: 12px; font-weight: 700; }
     .component-list {
-      list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 5px;
+      list-style: none; padding: 0; display: grid; gap: 6px;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr));
     }
     .component-button {
-      display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px;
-      border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px;
-      background: var(--paper); color: #345a49; overflow-wrap: anywhere;
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; align-items: start;
+      gap: 3px 6px; width: 100%; min-height: 36px; height: 100%; text-align: start;
+      border: 1px solid var(--line); border-radius: 8px; padding: 7px 8px;
+      background: var(--paper); overflow-wrap: anywhere;
     }
-    .component-button::before {
-      content: ""; border-radius: 50%; width: 7px; height: 7px; flex: none; background: var(--piece-color);
+    .component-role {
+      display: flex; align-items: baseline; gap: 6px;
+      color: #345a49; font-size: 11px; font-weight: 720;
+    }
+    .component-role::before {
+      content: ""; align-self: start; margin-top: 4px;
+      border-radius: 50%; width: 7px; height: 7px; flex: none; background: var(--piece-color);
     }
     .component-button:hover, .component-button[data-highlighted] {
       background: var(--piece-bg); border-color: var(--piece-color);
     }
-    .component-button > span { color: #5a7668; font-size: 15px; line-height: 1; }
+    .component-source { grid-column: 1 / -1; color: #536c5f; font: 13px/1.35 Georgia, 'Microsoft YaHei UI', serif; }
+    .component-meaning { grid-column: 1 / -1; color: #234434; font-size: 13px; font-weight: 670; }
+    .component-chevron { color: #5a7668; font-size: 15px; line-height: 1; }
     [data-color="main"] { --piece-color: #43876b; --piece-bg: #e1f0e4; --piece-hover: #cfe8d7; }
     [data-color="clause"] { --piece-color: #a26743; --piece-bg: #f5e9d8; --piece-hover: #efdfc7; }
     [data-color="modifier"] { --piece-color: #59818e; --piece-bg: #e4edf0; --piece-hover: #d5e6eb; }
@@ -131,6 +146,7 @@
     @media (max-width: 380px) {
       .viewer { gap: 9px; }
       .focus-card { padding: 10px 11px; }
+      .note-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
     }
   `);
 
@@ -220,12 +236,21 @@
     const wordMode = button('word-mode', '逐词查看');
     const source = element('p', 'source-line');
     source.dir = 'auto';
-    const explanation = element('p', 'explanation');
+    const notes = element('dl', 'reading-notes');
+    const meaningRow = element('div', 'note-row meaning-row');
+    const meaningLabel = element('dt');
+    const meaning = element('dd', 'meaning');
+    meaningRow.append(meaningLabel, meaning);
+    const explanationRow = element('div', 'note-row explanation-row');
+    const explanationLabel = element('dt');
+    const explanation = element('dd', 'explanation');
+    explanationRow.append(explanationLabel, explanation);
+    notes.append(meaningRow, explanationRow);
     heading.append(currentRole, wordMode);
-    card.append(heading, source, explanation);
+    card.append(heading, source, notes);
 
     const components = element('section', 'components');
-    components.append(element('h3', '', '可展开的成分'));
+    components.append(element('h3', '', '分段理解'));
     const componentList = element('ul', 'component-list');
     components.append(componentList);
     const status = element('div', 'grammar-status');
@@ -336,21 +361,25 @@
       path = path.slice(0, depth);
       readingWords = false;
       renderLayer();
-      crumbs.querySelector('[aria-current]')?.focus({preventScroll: true});
+      focusLayer();
     }
 
     function drill(part, lookUpWord = false) {
       path = [...path, part];
       readingWords = false;
       renderLayer();
+      focusLayer();
       if (lookUpWord) {
         const word = source.querySelector('.word-button');
         if (word) {
           word.focus({preventScroll: true});
           word.click();
-          return;
         }
       }
+    }
+
+    function focusLayer() {
+      host.closest('[data-grammar]')?.scrollTo({top: 0, behavior: 'instant'});
       crumbs.querySelector('[aria-current]')?.focus({preventScroll: true});
     }
 
@@ -392,19 +421,22 @@
         source.append(document.createTextNode(sentence.slice(cursor, part.start)));
         const label = sentence.slice(part.start, part.end);
         const segment = inlineButton('part-button', label);
-        const choice = button('component-button', part.label);
+        const choice = button('component-button');
         const firstToken = wordSegments.segment(label).containing(0);
         const singleWord = !part.children?.length && firstToken?.isWordLike
           && firstToken.segment === label && /\p{L}/u.test(label);
-        const chevron = element('span', '', '›');
+        const chevron = element('span', 'component-chevron', '›');
         chevron.setAttribute('aria-hidden', 'true');
-        choice.append(chevron);
+        const partSource = element('bdi', 'component-source', label);
+        choice.append(element('span', 'component-role', part.label), chevron, partSource);
+        if (part.meaning) choice.append(element('span', 'component-meaning', part.meaning));
         segment.title = part.label;
         segment.dataset.label = part.label;
         segment.dataset.start = String(part.start);
         for (const control of [segment, choice]) {
           control.dataset.color = colorFor(part.label);
-          control.setAttribute('aria-label', `展开 ${part.label}，${label}`);
+          const gloss = part.meaning ? `，${part.meaning}` : '';
+          control.setAttribute('aria-label', `展开 ${part.label}，${label}${gloss}`);
           for (const event of ['pointerenter', 'focus']) {
             control.addEventListener(event, () => [segment, choice].forEach(item => item.setAttribute('data-highlighted', '')));
           }
@@ -433,10 +465,16 @@
       const end = current?.end ?? sentence.length;
       const parts = current ? current.children : result?.nodes;
       const hasParts = Boolean(parts?.length);
-      const note = current ? current.explanation : result?.summary;
-      currentRole.textContent = current?.label || '当前句子';
-      explanation.textContent = note || '';
-      explanation.hidden = !note;
+      const gloss = current ? current.meaning : result?.meaning;
+      const relation = current ? current.explanation : (result?.composition || result?.summary);
+      currentRole.textContent = current?.label || (result?.composition && result.summary) || '当前句子';
+      meaningLabel.textContent = current ? '这段的意思' : '这句的意思';
+      meaning.textContent = gloss || '';
+      meaningRow.hidden = !gloss;
+      explanationLabel.textContent = current ? '在结构中的作用' : '意思怎么组成';
+      explanation.textContent = relation || '';
+      explanationRow.hidden = !relation;
+      notes.hidden = !gloss && !relation;
       wordMode.hidden = !hasParts;
       wordMode.textContent = readingWords ? '查看成分' : '逐词查看';
       wordMode.setAttribute('aria-pressed', String(readingWords));
@@ -465,6 +503,7 @@
       status.classList.remove('error');
       status.textContent = '正在拆解句子…';
       renderLayer();
+      host.closest('[data-grammar]')?.scrollTo({top: 0, behavior: 'instant'});
       try {
         const value = await memoize(analyses, sentence, () => onAnalyze(sentence));
         if (destroyed || run !== sentenceRun) return;
