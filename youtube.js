@@ -4,6 +4,11 @@
   const createView = globalThis.duizhaoYouTubeUI?.create;
   if (!timeline || !createView) return;
 
+  const requestLimit = 2;
+  const aheadBatchSize = 10;
+  const aheadSeconds = 55;
+  const liveMaxDelay = 5;
+
   let preferences = {enabled: false, mode: 'bilingual', fontScale: 1};
   let binding;
   let mountTimer;
@@ -15,7 +20,8 @@
   const ccButton = player => player.querySelector('button.ytp-subtitles-button');
 
   function showState(session) {
-    session.view.update({...preferences, loading: session.loading, status: session.translationError || session.status,
+    session.view.update({...preferences, loading: session.loading,
+      status: session.translationError || (session.buffering ? '正在预译字幕…' : session.status),
       canDownload: session.cues.some(cue => session.translations.has(cue.text))});
   }
 
@@ -36,17 +42,30 @@
     session.player.toggleAttribute('data-duizhao-youtube-captions', hidden);
   }
 
+  function cancelBatches(session, keep = () => false) {
+    for (const [id, batch] of session.requests) {
+      if (keep(batch)) continue;
+      session.requests.delete(id);
+      chrome.runtime.sendMessage({type: 'cancelYouTubeTranslation', subtitleRequestId: id}).catch(() => {});
+    }
+  }
+
   function stop(session, restore = true) {
     session.run += 1;
     clearInterval(session.timer);
     clearTimeout(session.retryTimer);
-    session.pending = null;
+    cancelBatches(session);
     session.waitingForVideo = false;
     session.loading = false;
+    session.buffering = false;
     session.cues = [];
-    session.liveCues = [];
-    session.liveText = '';
-    session.liveChanged = 0;
+    session.liveBuffer = null;
+    session.liveVisible = null;
+    session.liveObservedText = '';
+    session.liveIgnoredText = '';
+    session.liveReadyAfter = 0;
+    session.readingTrack = null;
+    session.trackRequestRun = undefined;
     session.source = '';
     session.status = '';
     session.translationError = '';
@@ -65,11 +84,16 @@
 
   function installTimeline(session, cues, source, language = '') {
     if (!cues.length) return false;
+    if (session.source === 'live') {
+      cancelBatches(session);
+      session.liveVisible = null;
+    }
+    clearTimeout(session.retryTimer);
     session.cues = cues;
     session.source = source;
     session.language = language;
     session.loading = false;
-    session.status = source === 'file' ? '正在使用导入的字幕。' : '已对齐字幕时间轴。';
+    session.status = source === 'file' ? '正在使用导入的字幕。' : '已读取带时间轴的字幕。';
     setNativeLayer(session, true);
     showState(session);
     tick(session);
@@ -77,30 +101,37 @@
   }
 
   async function readPageTrack(session, run) {
+    if (!active(session, run) || session.trackRequestRun === run || session.player.classList.contains('ad-showing')) return false;
+    session.trackRequestRun = run;
     let result;
     try {
-      result = await chrome.runtime.sendMessage({type: 'readYouTubeTrack', videoId: session.id, target: session.target});
-      if (!active(session, run)) return false;
+      result = await chrome.runtime.sendMessage({type: 'readYouTubeTrack', videoId: session.id, target: session.target, preferNative: true});
+      if (!active(session, run) || session.player.classList.contains('ad-showing')) return false;
       if (result?.ok && result.text) {
         const cues = timeline.buildTimeline(timeline.parseTimedText(result.text, result.format), result.language);
         if (installTimeline(session, cues, 'track', result.language)) return true;
       }
     } catch {
       // Continue with the captions the player can render.
+    } finally {
+      if (session.trackRequestRun === run) session.trackRequestRun = undefined;
     }
     if (!active(session, run)) return false;
-    if (result?.language) session.language = result.language;
+    if (result?.language && !session.language) session.language = result.language;
     session.trackReason = result?.reason;
     return false;
   }
 
   function readNativeTrack(session) {
     const tracks = Array.from(session.video.textTracks || []).filter(track => ['captions', 'subtitles'].includes(track.kind));
-    const track = tracks.find(track => track.mode === 'showing') || tracks[0];
-    if (!track?.cues?.length) return false;
+    const track = tracks.find(item => item.mode === 'showing' && item.cues?.length) || session.readingTrack ||
+      tracks.find(item => item.cues?.length);
+    if (!track?.cues?.length || (track === session.readingTrack && track.cues.length === session.nativeCount)) return false;
     const raw = Array.from(track.cues).map(cue => ({start: cue.startTime, end: cue.endTime,
-      text: cue.getCueAsHTML?.().textContent?.trim() || ''}));
-    const installed = installTimeline(session, timeline.buildTimeline(raw, track.language), 'track', track.language);
+      text: cue.getCueAsHTML?.().textContent?.trim() || (typeof cue.text === 'string' ? cue.text : '')}));
+    session.readingTrack = track;
+    session.nativeCount = track.cues.length;
+    const installed = installTimeline(session, timeline.buildTimeline(raw, track.language), 'native', track.language);
     if (installed && track.mode === 'showing') {
       session.nativeTrack = track;
       session.nativeMode = track.mode;
@@ -109,120 +140,153 @@
     return installed;
   }
 
-  function startFallback(session, run) {
-    if (readNativeTrack(session)) return;
-    session.source = 'live';
-    session.loading = false;
+  function enableNativeCC(session) {
     const native = ccButton(session.player);
-    if (native && !native.disabled && native.getAttribute('aria-disabled') !== 'true') {
-      if (native.getAttribute('aria-pressed') === 'false') {
-        native.click();
-        session.openedCC = native;
-      }
-      session.status = '正在等播放器提供字幕。';
-      session.retryTimer = setTimeout(() => {
-        if (active(session, run) && session.source === 'live') void readPageTrack(session, run);
-      }, 1250);
-    } else if (session.video.readyState === 0 && session.trackReason !== 'noTrack' && session.bootstrapRetries < 2) {
-      session.bootstrapRetries += 1;
-      session.status = '正在等播放器加载字幕来源。';
-      session.retryTimer = setTimeout(() => {
-        if (active(session, run) && session.source === 'live' && !session.liveText) void findSource(session, run);
-      }, 1500);
-    } else {
-      session.status = '没有可读取的字幕。可以导入 SRT 或 VTT。';
-    }
-    showState(session);
-  }
-
-  function tapLiveCaptions(session, time) {
-    const text = [...session.player.querySelectorAll('.ytp-caption-segment')]
-      .map(element => element.textContent.trim()).filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-    const previous = session.liveCues.at(-1);
-    if (text === session.liveText) {
-      if (!text || !previous || previous.end > time + .15) return false;
-      previous.end = time + .65;
-      return true;
-    }
-    // Successive live captions can include the previous window. Preserve a small overlap for deduplication.
-    if (previous) previous.end = Math.max(previous.start + .15, time + (text ? .45 : 0));
-    session.liveText = text;
-    session.liveChanged = performance.now();
-    if (text) {
-      session.liveCues.push({start: time, end: time + .8, text});
-      if (session.liveCues.length > 250) session.liveCues.shift();
-      session.status = '正在合并并翻译播放器字幕。';
-      setNativeLayer(session, true);
-      showState(session);
+    if (!native || native.disabled || native.getAttribute('aria-disabled') === 'true') return false;
+    if (native.getAttribute('aria-pressed') === 'false') {
+      native.click();
+      session.openedCC = native;
     }
     return true;
   }
 
-  function upcomingTexts(session, time, index) {
-    const cues = session.cues;
-    let first = index;
-    if (first < 0) {
-      let low = 0;
-      let high = cues.length;
-      while (low < high) {
-        const mid = (low + high) >>> 1;
-        if (cues[mid].start < time) low = mid + 1;
-        else high = mid;
-      }
-      first = low;
-    }
-    const remaining = new Set();
-    const limit = session.translations.size ? 8 : 4;
-    for (let i = first; i < cues.length && remaining.size < limit && cues[i].start < time + 48; i += 1) {
-      if (!session.translations.has(cues[i].text)) remaining.add(cues[i].text);
-    }
-    return [...remaining];
+  function tapLiveCaptions(session, time, now) {
+    const text = [...session.player.querySelectorAll('.ytp-caption-segment')]
+      .map(element => element.textContent.trim()).filter(Boolean).join(' ');
+    if (session.liveIgnoredText && (!text || text === session.liveIgnoredText)) return;
+    session.liveIgnoredText = '';
+    session.liveObservedText = text;
+    session.liveBuffer ??= timeline.createLiveBuffer(session.language);
+    const ready = session.liveBuffer.push(text, time, now);
+    if (!ready.length) return;
+    session.cues.push(...ready);
+    if (session.cues.length > 250) session.cues.splice(0, session.cues.length - 250);
   }
 
-  function translateNext(session, texts) {
-    if (!texts.length || session.pending || session.blocked || performance.now() < session.resumeAfter) return;
+  function canTranslate(session, now) {
+    return preferences.mode !== 'original' && !session.blocked && now >= session.resumeAfter;
+  }
+
+  function translateBatch(session, cues) {
+    if (!cues.length || session.requests.size >= requestLimit) return;
     const run = session.run;
-    const task = chrome.runtime.sendMessage({type: 'translate', purpose: 'subtitles', texts,
-      source: session.language, target: session.target, profileKey: session.profileKey});
-    session.pending = task;
-    task.then(result => {
-      if (!active(session, run)) return;
-      if (!result?.ok) throw new Error(result?.error || '翻译服务暂不可用。');
-      texts.forEach((text, index) => session.translations.set(text, result.translations[index]));
+    const subtitleRequestId = crypto.randomUUID();
+    const texts = cues.map(cue => cue.text);
+    session.requests.set(subtitleRequestId, {texts, start: cues[0].start, end: cues.at(-1).end});
+    const current = () => active(session, run) && session.requests.has(subtitleRequestId);
+    chrome.runtime.sendMessage({type: 'translate', purpose: 'subtitles', subtitleRequestId, texts,
+      source: session.language, target: session.target, profileKey: session.profileKey}).then(result => {
+      if (!current()) return;
+      if (!result?.ok || !Array.isArray(result.translations) || result.translations.length !== texts.length) {
+        throw new Error(result?.error || '翻译服务暂不可用。');
+      }
+      texts.forEach((text, index) => {
+        if (result.translations[index]?.trim()) session.translations.set(text, result.translations[index]);
+      });
+      session.failures = 0;
+      session.translationError = '';
       showState(session);
     }).catch(error => {
-      if (!active(session, run) || session.pending !== task) return;
-      session.blocked = true;
-      session.translationError = `${error.message} 重新开启字幕可重试。`;
+      if (!current()) return;
+      session.failures += 1;
+      session.resumeAfter = performance.now() + 1600;
+      session.blocked = session.failures >= 2 || /HTTP (?:400|401|402|403|404)\b|API 地址|模型配置已切换/u.test(error.message);
+      session.translationError = session.blocked ? `${error.message} 重新开启字幕可重试。` : `${error.message} 正在准备重试。`;
       showState(session);
     }).finally(() => {
-      if (session.pending === task) session.pending = null;
+      if (!current()) return;
+      session.requests.delete(subtitleRequestId);
+      tick(session);
     });
   }
 
+  function untimedCaption(session, time) {
+    const ready = session.cues.findLast(cue => preferences.mode === 'original' || session.translations.has(cue.text));
+    if (ready && ready !== session.liveVisible?.cue && time - ready.end <= liveMaxDelay) {
+      session.liveVisible = {cue: ready, until: time + Math.min(5, Math.max(2.7, ready.text.length / 22))};
+    }
+    return time < session.liveVisible?.until ? session.liveVisible.cue : undefined;
+  }
+
+  function prefetch(session, time, index) {
+    const inflight = new Set([...session.requests.values()].flatMap(batch => batch.texts));
+    const missing = cue => !session.translations.has(cue.text) && !inflight.has(cue.text);
+    if (session.source === 'live') {
+      if (performance.now() < session.liveReadyAfter) return;
+      const batch = [];
+      for (const cue of session.cues.slice(-8)) {
+        if (time - cue.end > liveMaxDelay || !missing(cue)) continue;
+        batch.push(cue);
+        inflight.add(cue.text);
+      }
+      translateBatch(session, batch);
+      return;
+    }
+    const cues = session.cues;
+    const first = index < 0 ? timeline.firstAtOrAfter(cues, time) : index;
+    const upcoming = [];
+    const horizon = time + Math.min(105, aheadSeconds * Math.max(1, session.video.playbackRate));
+    for (let i = first; i < cues.length && cues[i].start <= horizon && upcoming.length <= aheadBatchSize * 2; i += 1) {
+      const cue = cues[i];
+      if (!missing(cue)) continue;
+      upcoming.push(cue);
+      inflight.add(cue.text);
+    }
+    if (upcoming.length && upcoming[0] === cues[first]) translateBatch(session, upcoming.splice(0, 1));
+    while (upcoming.length && session.requests.size < requestLimit) {
+      translateBatch(session, upcoming.splice(0, aheadBatchSize));
+    }
+  }
+
   function tick(session) {
-    if (!active(session) || session.player.classList.contains('ad-showing')) {
+    if (!active(session)) return;
+    if (session.player.classList.contains('ad-showing')) {
+      if (!session.wasAd && session.source === 'live') clearLive(session);
+      session.wasAd = true;
+      setNativeLayer(session, false);
       session.view.showCaption(null);
       return;
+    }
+    if (session.wasAd) {
+      session.wasAd = false;
+      if (session.source) setNativeLayer(session, true);
     }
     if (session.waitingForVideo) void findSource(session, session.run);
     if (!session.source) return;
     const time = session.video.currentTime;
-    if (!Number.isFinite(time)) return;
-    if (session.source === 'live' && tapLiveCaptions(session, time)) {
-      session.cues = timeline.buildTimeline(session.liveCues, session.language);
+    if (!Number.isFinite(time) || session.video.seeking) return;
+    const now = performance.now();
+    if (['live', 'native'].includes(session.source) && now >= session.nextNativeCheck) {
+      session.nextNativeCheck = now + 950;
+      if (readNativeTrack(session)) return;
     }
-    const i = timeline.activeIndex(session.cues, time);
-    const cue = session.cues[i];
-    session.view.showCaption(cue ? {original: cue.text, translation: session.translations.get(cue.text) || ''} : null);
-    if (preferences.mode === 'original') return;
-    if (session.source === 'live') {
-      if (cue && !session.translations.has(cue.text) && performance.now() - session.liveChanged >= 550) {
-        translateNext(session, [cue.text]);
-      }
-    } else {
-      translateNext(session, upcomingTexts(session, time, i));
+    const live = session.source === 'live';
+    if (live) tapLiveCaptions(session, time, now);
+    const index = live ? -1 : timeline.activeIndex(session.cues, time);
+    const cue = live ? untimedCaption(session, time) : session.cues[index];
+    const translation = cue && session.translations.get(cue.text);
+    session.view.showCaption(cue && (translation || preferences.mode === 'original') ? {original: cue.text, translation} : null);
+    if (canTranslate(session, now)) prefetch(session, time, index);
+    const buffering = preferences.mode !== 'original' && Boolean(!session.blocked &&
+      (cue && !translation || session.requests.size && !session.translations.size));
+    if (session.buffering !== buffering) {
+      session.buffering = buffering;
+      showState(session);
     }
+  }
+
+  function clearLive(session) {
+    cancelBatches(session);
+    session.liveBuffer = null;
+    session.liveVisible = null;
+    session.liveIgnoredText = session.liveObservedText;
+    session.cues = [];
+  }
+
+  function retryTrack(session, run) {
+    if (session.trackRetries >= 2 || !active(session, run) || (session.source && session.source !== 'live')) return;
+    const delay = session.trackRetries++ ? 3700 : 1300;
+    session.retryTimer = setTimeout(() => void findSource(session, run), delay);
   }
 
   async function findSource(session, run) {
@@ -234,9 +298,26 @@
       return;
     }
     session.waitingForVideo = false;
-    if (readNativeTrack(session) || await readPageTrack(session, run) || !active(session, run)) return;
-    if (session.player.classList.contains('ad-showing')) void findSource(session, run);
-    else startFallback(session, run);
+    if (readNativeTrack(session)) return;
+    const hasCC = enableNativeCC(session);
+    if (hasCC && !session.source) {
+      session.source = 'live';
+      session.liveReadyAfter = performance.now() + 950;
+      session.loading = false;
+      session.status = '正在读取字幕轨道…';
+      setNativeLayer(session, true);
+      showState(session);
+    }
+    if (await readPageTrack(session, run) || !active(session, run)) return;
+    if (session.player.classList.contains('ad-showing')) {
+      void findSource(session, run);
+      return;
+    }
+    if (session.source && session.source !== 'live') return;
+    session.loading = false;
+    session.status = hasCC ? '正在合并并翻译播放器字幕。' : '没有可读取的字幕。可以导入 SRT 或 VTT。';
+    if (hasCC || session.trackReason !== 'noTrack') retryTrack(session, run);
+    showState(session);
   }
 
   async function start(session) {
@@ -245,7 +326,11 @@
     session.loading = true;
     session.status = '正在读取字幕轨道…';
     session.trackReason = '';
-    session.bootstrapRetries = 0;
+    session.trackRetries = 0;
+    session.nextNativeCheck = 0;
+    session.language = '';
+    session.wasAd = false;
+    session.failures = 0;
     session.blocked = false;
     session.resumeAfter = 0;
     showState(session);
@@ -260,7 +345,7 @@
       session.blocked = true;
     }
     if (!active(session, run)) return;
-    session.timer = setInterval(() => tick(session), 180);
+    session.timer = setInterval(() => tick(session), 100);
     if (session.localCues) {
       installTimeline(session, session.localCues, 'file');
       return;
@@ -327,23 +412,28 @@
       binding.view.setToolbar(toolbar);
       return;
     }
-    const session = {id, player, video, toolbar, events: new AbortController(), run: 0, cues: [], liveCues: [],
-      translations: new Map(), status: '', loading: false};
+    const session = {id, player, video, toolbar, events: new AbortController(), run: 0, cues: [],
+      translations: new Map(), requests: new Map(), status: '', loading: false};
     session.view = createView({player, toolbar, onToggle: setEnabled,
-      onModeChange: mode => {savePreferences({mode}); showState(session); tick(session);},
+      onModeChange: mode => {
+        savePreferences({mode});
+        if (mode === 'original') cancelBatches(session);
+        session.liveVisible = null;
+        showState(session);
+        tick(session);
+      },
       onFontChange: fontScale => {savePreferences({fontScale}); showState(session);},
       onLoadFile: file => importFile(session, file), onDownload: () => download(session)});
     binding = session;
     video.addEventListener('seeking', () => {
-      session.resumeAfter = performance.now() + 175;
-      session.pending = null;
-      if (session.source === 'live') {
-        session.liveCues = [];
-        session.liveText = '';
-        session.cues = [];
-      }
+      const time = video.currentTime;
+      if (session.source === 'live') clearLive(session);
+      else cancelBatches(session, batch => batch.end >= time && batch.start <= time + 24);
       session.view.showCaption(null);
     }, {signal: session.events.signal});
+    for (const event of ['seeked', 'ratechange', 'playing']) {
+      video.addEventListener(event, () => tick(session), {signal: session.events.signal});
+    }
     showState(session);
     if (preferences.enabled) void start(session);
   }

@@ -246,8 +246,10 @@
 
     function showCaption(next) {
       cue = next;
-      const sourceText = state.enabled && state.mode !== 'translation' ? cue?.original || '' : '';
-      const targetText = state.enabled && state.mode !== 'original' ? cue?.translation || '' : '';
+      const paired = state.mode !== 'bilingual' || Boolean(cue?.original && cue?.translation);
+      const show = state.enabled && paired;
+      const sourceText = show && state.mode !== 'translation' ? cue?.original || '' : '';
+      const targetText = show && state.mode !== 'original' ? cue?.translation || '' : '';
       const textChanged = original.textContent !== sourceText || translation.textContent !== targetText;
       original.toggleAttribute('hidden', !sourceText);
       translation.toggleAttribute('hidden', !targetText);

@@ -314,6 +314,86 @@
     return index >= 0 && time < cues[index].end ? index : -1;
   }
 
+  function firstAtOrAfter(cues, time) {
+    let low = 0;
+    let high = cues.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (cues[middle].start < time) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  }
+
+  function createLiveBuffer(language) {
+    const words = segmenterFor(language, 'word');
+    const sentences = segmenterFor(language, 'sentence');
+    const tokens = text => [...words.segment(text)].filter(part => part.isWordLike);
+    let snapshot = '';
+    let observed = '';
+    let pending = '';
+    let start = 0;
+    let changed = 0;
+
+    function follow(next) {
+      if (!snapshot) return pending ? joinText(pending, next) : next;
+      if (next.startsWith(snapshot)) return normalize(pending + next.slice(snapshot.length));
+      if (snapshot.startsWith(next)) {
+        return pending.endsWith(snapshot) ? pending.slice(0, -snapshot.length) + next : pending;
+      }
+      const earlier = tokens(snapshot);
+      const later = tokens(next);
+      let common = 0;
+      while (common < earlier.length && common < later.length &&
+        earlier[common].segment.toLowerCase() === later[common].segment.toLowerCase()) common += 1;
+      if (common >= 2 && common >= earlier.length - 1 && pending.endsWith(snapshot)) {
+        return pending.slice(0, -snapshot.length) + next;
+      }
+      for (let length = Math.min(earlier.length, later.length, 24); length > 0; length -= 1) {
+        if (!later.slice(0, length).every((part, index) =>
+          part.segment.toLowerCase() === earlier[earlier.length - length + index].segment.toLowerCase())) continue;
+        const earlierLast = earlier.at(-1);
+        const laterLast = later[length - 1];
+        const alreadySeen = snapshot.slice(earlierLast.index + earlierLast.segment.length);
+        let tail = next.slice(laterLast.index + laterLast.segment.length);
+        if (alreadySeen && tail.startsWith(alreadySeen)) tail = tail.slice(alreadySeen.length);
+        return normalize(pending + tail);
+      }
+      return pending ? joinText(pending, next) : next;
+    }
+
+    return {
+      push(text, time, now) {
+        const next = normalize(text).slice(0, 900);
+        if (next !== observed) {
+          if (next && next !== snapshot) {
+            if (!pending) start = time;
+            pending = follow(next);
+            snapshot = next;
+          }
+          changed = now;
+          observed = next;
+        }
+        if (!next && !pending && now - changed >= 1450) snapshot = '';
+        if (!pending || !/[\p{L}\p{N}]/u.test(pending)) return [];
+        const parts = sentenceParts(pending, maximumCueWidth, sentences, words);
+        const last = parts.at(-1);
+        if (!last) return [];
+        const enoughWords = tokens(last.text).length >= 3;
+        const settled = endsSentence(last.text) || (enoughWords && (now - changed >= 1250 || time - start >= 5));
+        const ready = settled ? parts : parts.slice(0, -1);
+        if (!ready.length) return [];
+        const end = Math.max(start + .15, time);
+        const interval = (end - start) / parts.length;
+        const output = ready.map((part, index) => ({text: part.text, start: start + index * interval,
+          end: start + (index + 1) * interval})).filter(part => /[\p{L}\p{N}]/u.test(part.text));
+        pending = settled ? '' : last.text;
+        start += ready.length * interval;
+        return output;
+      },
+    };
+  }
+
   function srtTimestamp(milliseconds) {
     const hours = Math.floor(milliseconds / 3600000);
     const minutes = Math.floor(milliseconds / 60000) % 60;
@@ -340,5 +420,5 @@
     return result.length ? result.join('\n\n') + '\n' : '';
   }
 
-  globalThis.duizhaoYouTubeTimeline = {parseTimedText, buildTimeline, activeIndex, toSrt};
+  globalThis.duizhaoYouTubeTimeline = {parseTimedText, buildTimeline, activeIndex, firstAtOrAfter, createLiveBuffer, toSrt};
 })();

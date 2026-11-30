@@ -11,6 +11,23 @@ let settingsVersion = 0;
 let profileWrites = Promise.resolve();
 const requestWaiters = [];
 const youtubeMessageTypes = ['getYouTubePreferences', 'setYouTubePreferences', 'readYouTubeTrack'];
+const subtitleRequests = new Map();
+
+function subtitleRequestKey(id, sender) {
+  if (typeof id !== 'string' || !/^[a-z0-9_-]{1,48}$/i.test(id) ||
+      sender.frameId !== 0 || !Number.isInteger(sender.tab?.id)) return '';
+  try {
+    const page = new URL(sender.url);
+    const tab = new URL(sender.tab.url || sender.url);
+    if (page.origin !== 'https://www.youtube.com' || tab.origin !== page.origin ||
+        page.pathname !== '/watch' || tab.pathname !== '/watch' ||
+        !/^[a-z0-9_-]{11}$/i.test(page.searchParams.get('v') || '') ||
+        !/^[a-z0-9_-]{11}$/i.test(tab.searchParams.get('v') || '')) return '';
+    return JSON.stringify([sender.tab.id, sender.documentId || page.href, id]);
+  } catch {
+    return '';
+  }
+}
 
 function youtubePreferences(input) {
   return {
@@ -44,7 +61,7 @@ async function handleYouTube(message, sender) {
   try {
     const target = sender.documentId ? {tabId: sender.tab.id, documentIds: [sender.documentId]} : {tabId: sender.tab.id, frameIds: [0]};
     const [{result} = {}] = await chrome.scripting.executeScript({target, world: 'MAIN',
-      func: readYouTubeCaptions, args: [videoId, targetLanguage]});
+      func: readYouTubeCaptions, args: [videoId, targetLanguage, message.preferNative === true]});
     if (result?.videoId !== videoId) return {reason: 'changed'};
     const language = typeof result.language === 'string' && /^[\w-]{1,30}$/.test(result.language) ? result.language : '';
     if (['json3', 'xml', 'vtt'].includes(result.format) && typeof result.text === 'string' && result.text.length <= 10_000_000) {
@@ -181,7 +198,29 @@ async function setModelPreset(store, message) {
   return publicProfile(next);
 }
 
-async function requestModel(settings, endpoint, messages, output) {
+async function acquireModelSlot(signal) {
+  signal?.throwIfAborted();
+  if (availableRequests > 0) {
+    availableRequests -= 1;
+    return;
+  }
+  await new Promise((resolve, reject) => {
+    function resume() {
+      signal?.removeEventListener('abort', cancel);
+      resolve();
+    }
+    function cancel() {
+      const index = requestWaiters.indexOf(resume);
+      if (index >= 0) requestWaiters.splice(index, 1);
+      reject(signal.reason);
+    }
+    requestWaiters.push(resume);
+    signal?.addEventListener('abort', cancel, {once: true});
+  });
+}
+
+async function requestModel(settings, endpoint, messages, output, signal) {
+  signal?.throwIfAborted();
   if (!(await chrome.permissions.contains({origins: [endpoint.permission]}))) {
     throw new Error('扩展尚未获准连接该 API 地址。请到设置重新保存并授权。');
   }
@@ -202,12 +241,13 @@ async function requestModel(settings, endpoint, messages, output) {
   const headers = {'Content-Type': 'application/json'};
   if (settings.apiKey) headers.Authorization = `Bearer ${settings.apiKey}`;
 
-  if (availableRequests > 0) availableRequests -= 1;
-  else await new Promise(resolve => requestWaiters.push(resolve));
+  await acquireModelSlot(signal);
   try {
+    signal?.throwIfAborted();
+    const timeout = AbortSignal.timeout(26000);
     const response = await fetch(endpoint.url, {
       method: 'POST', headers, body: JSON.stringify(body), credentials: 'omit',
-      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(26000),
+      redirect: 'error', cache: 'no-store', signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     });
     if (!response.ok) {
       const hints = {400: '请核对模型参数，或关闭 JSON 模式后重试。', 401: '请检查 API 密钥。',
@@ -223,6 +263,7 @@ async function requestModel(settings, endpoint, messages, output) {
     if (typeof content !== 'string' || !content.trim()) throw new Error('模型返回了空内容，请检查模型设置后重试。');
     return content;
   } catch (error) {
+    signal?.throwIfAborted();
     if (error.name === 'TimeoutError' || error.name === 'AbortError') {
       throw new Error('模型响应超时。可以重试，或换用响应更快的模型。');
     }
@@ -254,7 +295,8 @@ function updateCache(key, translation) {
   if (cache.size > cacheLimit) cache.delete(cache.keys().next().value);
 }
 
-async function translate(settings, input, source, useCache = true, purpose) {
+async function translate(settings, input, source, useCache = true, purpose, signal) {
+  signal?.throwIfAborted();
   if (!Array.isArray(input) || input.length < 1 || input.length > 20 ||
       input.some(item => typeof item !== 'string' || !item.trim() || item.length > 6000) ||
       input.reduce((length, item) => length + item.length, 0) > 24000) {
@@ -298,7 +340,8 @@ async function translate(settings, input, source, useCache = true, purpose) {
     const content = await requestModel(settings, endpoint, [
       {role: 'system', content: system},
       {role: 'user', content: JSON.stringify({segments: batch})},
-    ], 'translation');
+    ], 'translation', signal);
+    signal?.throwIfAborted();
     const results = readJson(content)?.translations;
     if (!Array.isArray(results) || results.length !== batch.length ||
         results.some(item => typeof item !== 'string' || !item.trim() || item.length > 24000)) {
@@ -307,8 +350,11 @@ async function translate(settings, input, source, useCache = true, purpose) {
     batch.forEach((original, index) => {
       const result = results[index].trim();
       translated.set(original, result);
-      if (useCache && version === settingsVersion) updateCache(keyFor(original), result);
+      if (useCache && !signal && version === settingsVersion) updateCache(keyFor(original), result);
     });
+  }
+  if (useCache && signal && version === settingsVersion) {
+    for (const original of pending) updateCache(keyFor(original), translated.get(original));
   }
   return {translations: input.map(item => translated.get(item))};
 }
@@ -483,6 +529,12 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || !message) return;
   const isExtensionPage = sender.url?.startsWith(extensionOrigin);
   const {type} = message;
+  if (type === 'cancelYouTubeTranslation') {
+    const key = subtitleRequestKey(message.subtitleRequestId, sender);
+    if (key) subtitleRequests.get(key)?.abort(new Error('字幕翻译已取消。'));
+    respond({ok: Boolean(key)});
+    return;
+  }
   if (youtubeMessageTypes.includes(type)) {
     storageReady.then(() => handleYouTube(message, sender)).then(
       result => respond({ok: true, ...result}), error => respond({ok: false, error: error.message}));
@@ -493,8 +545,22 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     'analyzeGrammar', 'getFloatingStatus', 'syncFloatingAccess', 'syncFramePageState', 'getFramePageState',
     'setModelPreset', 'saveProfile', 'switchProfile', 'deleteProfile'].includes(type)) return;
 
+  let subtitleKey;
+  let subtitleSignal;
+  if (type === 'translate' && message.subtitleRequestId !== undefined) {
+    subtitleKey = subtitleRequestKey(message.subtitleRequestId, sender);
+    if (message.purpose !== 'subtitles' || !subtitleKey || subtitleRequests.has(subtitleKey)) {
+      respond({ok: false, error: '无效的字幕翻译请求。'});
+      return;
+    }
+    const controller = new AbortController();
+    subtitleRequests.set(subtitleKey, controller);
+    subtitleSignal = controller.signal;
+  }
+
   (async () => {
     await storageReady;
+    subtitleSignal?.throwIfAborted();
     if (type === 'getFloatingStatus') return getFloatingStatus();
     if (type === 'syncFloatingAccess') return syncFloatingAccess({applyToOpenTabs: true});
     if (type === 'syncFramePageState') {
@@ -529,7 +595,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       if (message.profileKey !== undefined && message.profileKey !== textProfileKey(settings)) {
         throw new Error('模型配置已切换。请继续翻译，以使用新的配置。');
       }
-      return {...await translate(settings, message.texts, message.source, true, message.purpose), target: settings.target};
+      return {...await translate(settings, message.texts, message.source, true, message.purpose, subtitleSignal), target: settings.target};
     }
     if (type === 'lookupWord') return lookupWord(settings, message.word, message.context);
     if (type === 'analyzeGrammar') return analyzeGrammar(settings, message.text);
@@ -549,7 +615,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     const profiles = store.profiles.map(({id, name, provider, model}) => ({id, name, provider, model}));
     return {configured, provider: settings.provider, target: settings.target, model: settings.model,
       imageModel: settings.imageModel, profileId: settings.profileId, profiles};
-  })().then(result => respond({ok: true, ...result}), error => respond({ok: false, error: error.message}));
+  })().finally(() => {
+    if (subtitleKey) subtitleRequests.delete(subtitleKey);
+  }).then(result => respond({ok: true, ...result}), error => respond({ok: false, error: error.message}));
   return true;
 });
 
