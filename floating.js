@@ -86,8 +86,8 @@
       /\b(?:although|because|though|unless|whereas|whether|which|whose|whom|who|that|even if)\b/iu.test(text));
   }
 
-  async function analyzeGrammar(text, includeTranslation) {
-    const result = await chrome.runtime.sendMessage({type: 'analyzeGrammar', text, includeTranslation});
+  async function analyzeGrammar(text) {
+    const result = await chrome.runtime.sendMessage({type: 'analyzeGrammar', text});
     if (!result?.ok) throw new Error(result?.error || '暂时无法解析语法，请重试。');
     return result;
   }
@@ -269,12 +269,13 @@
       button.type = 'button';
       details.append(button, status);
       button.addEventListener('click', async () => {
+        if (current !== run || button.disabled) return;
         button.disabled = true;
         status.classList.remove('error');
         status.textContent = '正在解析语法…';
         place();
         try {
-          const result = await analyzeGrammar(text, false);
+          const result = await analyzeGrammar(text);
           if (current !== run) return;
           const section = renderGrammar(result);
           section.tabIndex = -1;
@@ -293,32 +294,6 @@
       });
     }
 
-    function showGrammarError(error, text, current) {
-      const fallback = createElement('button', 'grammar-action', '仅翻译');
-      const status = createElement('p', 'error', error.message);
-      fallback.type = 'button';
-      details.replaceChildren(status, fallback);
-      fallback.addEventListener('click', async () => {
-        fallback.disabled = true;
-        status.textContent = '正在翻译…';
-        status.classList.remove('error');
-        try {
-          const result = await request(splitText(text));
-          if (current !== run) return;
-          panel.removeAttribute('data-grammar');
-          showTranslation(text, result.translations.join('\n'));
-          addGrammarAction(text, current);
-          place();
-        } catch (error) {
-          if (current !== run) return;
-          status.textContent = error.message;
-          status.classList.add('error');
-          fallback.disabled = false;
-          place();
-        }
-      });
-    }
-
     async function openSelection(picked = captureSelection()) {
       if (!picked) return false;
       mount();
@@ -326,12 +301,11 @@
       activeSelection = picked;
       const {text, range} = picked;
       const word = selectedWord(text);
-      const canAnalyze = !word && text.length <= grammarLimit && /\p{L}/u.test(text);
-      const explain = canAnalyze && isComplexSentence(text);
+      const canAnalyze = !word && text.length <= grammarLimit && /\p{L}/u.test(text) && isComplexSentence(text);
       title.textContent = word || '划词翻译';
       pronunciation.textContent = '';
-      details.replaceChildren(createElement('p', '', explain ? '正在翻译并解析语法…' : '正在查询…'));
-      panel.toggleAttribute('data-grammar', explain);
+      details.replaceChildren(createElement('p', '', word ? '正在查询…' : '正在翻译…'));
+      panel.removeAttribute('data-grammar');
       dot.hidden = true;
       panel.hidden = false;
       panel.scrollTop = 0;
@@ -341,21 +315,19 @@
         if (text.length > 6000) throw new Error('单次最多支持 6,000 个字符，请缩小选区。');
         const result = word
           ? await chrome.runtime.sendMessage({type: 'lookupWord', word, context: wordContext(range)})
-          : explain ? await analyzeGrammar(text, true) : await request(splitText(text));
+          : await request(splitText(text));
         if (current !== run) return true;
         if (!result?.ok) throw new Error(result?.error || '翻译服务暂时不可用。');
         if (word) {
           details.replaceChildren();
           renderDictionary(result);
         } else {
-          showTranslation(text, explain ? result.translation : result.translations.join('\n'));
-          if (explain) details.append(renderGrammar(result));
-          else if (canAnalyze) addGrammarAction(text, current);
+          showTranslation(text, result.translations.join('\n'));
+          if (canAnalyze) addGrammarAction(text, current);
         }
       } catch (error) {
         if (current !== run) return true;
-        if (explain) showGrammarError(error, text, current);
-        else details.replaceChildren(createElement('p', 'error', error.message));
+        details.replaceChildren(createElement('p', 'error', error.message));
       }
       place();
       return true;
