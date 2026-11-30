@@ -176,7 +176,7 @@
     const controller = new AbortController();
     session.requests.set(subtitleRequestId, {texts, start: cues[0].start, end: cues.at(-1).end, controller});
     const current = () => active(session, run) && session.requests.has(subtitleRequestId);
-    globalThis.duizhaoTextTranslation.translate({purpose: 'subtitles', subtitleRequestId, texts,
+    globalThis.duizhaoTextTranslation.translate({feature: 'video', purpose: 'subtitles', subtitleRequestId, texts,
       source: session.language, target: session.target, profileKey: session.profileKey}, controller.signal).then(result => {
       if (!current()) return;
       if (!result?.ok || !Array.isArray(result.translations) || result.translations.length !== texts.length) {
@@ -337,14 +337,16 @@
     session.resumeAfter = 0;
     showState(session);
     try {
-      const settings = await chrome.runtime.sendMessage({type: 'getPageTarget'});
+      const settings = await globalThis.duizhaoTextTranslation.getConfig('video');
       if (!active(session, run)) return;
       if (session.profileKey !== settings?.profileKey || session.target !== settings?.target) session.translations.clear();
       session.profileKey = settings?.profileKey;
       session.target = settings?.target;
-    } catch {
+    } catch (error) {
       if (!active(session, run)) return;
       session.blocked = true;
+      session.translationError = error.message;
+      showState(session);
     }
     if (!active(session, run)) return;
     session.timer = setInterval(() => tick(session), 100);

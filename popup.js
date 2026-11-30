@@ -8,6 +8,8 @@ const startSetup = document.querySelector('#startSetup');
 const feedback = document.querySelector('#feedback');
 const pageActions = document.querySelector('#pageActions');
 const pageButtons = [...document.querySelectorAll('[data-command]')];
+const actionFeatures = {pageTranslate: 'webpage', pageSelection: 'selection', videoToggle: 'video'};
+const engineNames = {microsoft: '微软翻译', local: '浏览器本地翻译', ai: '大模型'};
 const modelControls = document.querySelector('#modelControls');
 const quickProfileField = document.querySelector('#quickProfileField');
 const quickProfile = document.querySelector('#quickProfile');
@@ -42,16 +44,35 @@ function renderModelControls(response) {
     quickModel.prepend(new Option(response.model, response.model));
   }
   quickModel.value = response.model;
-  const engineName = {microsoft: '微软翻译', local: '浏览器本地翻译'}[response.engine];
-  if (engineName) {
+  const engineName = response.engine !== 'ai' && engineNames[response.engine];
+  const independentRoutes = Object.values(response.routeStatuses || {}).some(route =>
+    route.engine !== response.engine || route.profileKey !== response.profileKey || route.routeError !== response.routeError);
+  if (independentRoutes) {
+    connection.textContent = '各功能使用所选的翻译通道';
+  } else if (engineName) {
     connection.textContent = response.textConfigured ? `${engineName} · ${targets[response.target] || response.target}` : `${engineName}未就绪`;
   } else if (response.configured) {
     connection.textContent = `${response.model} · ${targets[response.target] || response.target}`;
   } else {
     connection.textContent = profiles.length ? '当前 API 配置不可用' : 'API 尚未配置';
   }
-  setupCopy.textContent = '到设置选择免密钥的浏览器本地翻译、微软翻译，或配置已有的大模型 API。';
-  startSetup.textContent = '选择翻译引擎';
+  setupCopy.textContent = '到设置为各功能选择浏览器本地翻译、微软翻译或大模型。';
+  startSetup.textContent = '配置翻译通道';
+}
+
+function renderPageActions(response) {
+  const statuses = response.routeStatuses || {};
+  const available = Object.values(actionFeatures).some(feature => (statuses[feature] || response).textConfigured);
+  setup.hidden = available || Object.values(statuses).some(status => status.textConfigured);
+  pageActions.hidden = !available;
+  for (const button of pageButtons) {
+    const feature = actionFeatures[button.dataset.command];
+    const status = feature && (statuses[feature] || response);
+    button.disabled = Boolean(status && !status.textConfigured);
+    if (!status) continue;
+    button.title = status.textConfigured ? status.effectiveModel || engineNames[status.engine] || '' :
+      status.routeError || '请先在设置中配置此功能的翻译通道。';
+  }
 }
 
 function setModelControlsBusy(busy) {
@@ -70,8 +91,7 @@ async function showConnection() {
     const response = await chrome.runtime.sendMessage({type: 'getStatus'});
     if (!response?.ok) throw new Error(response?.error || '扩展后台未响应。');
     renderModelControls(response);
-    setup.hidden = response.textConfigured;
-    pageActions.hidden = !response.textConfigured;
+    renderPageActions(response);
     feedback.hidden = true;
     return response;
   } catch (error) {
@@ -148,7 +168,7 @@ async function runOnPage(command) {
   } catch (error) {
     const restricted = /cannot access|cannot be scripted|extension gallery|missing host permission/i.test(error.message);
     showError(restricted ? '当前网页受 Edge 保护。请打开普通网页，或把 PDF 下载后使用文件入口。' : error.message);
-    pageButtons.forEach(button => { button.disabled = false; });
+    if (configuredModel) renderPageActions(configuredModel);
   }
 }
 

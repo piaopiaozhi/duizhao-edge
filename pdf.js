@@ -243,6 +243,7 @@ async function translatePage(page, run, translationNodes) {
   for (const batch of makeBatches(page)) {
     if (run.stopRequested || run.stale) return;
     const response = await globalThis.duizhaoTextTranslation.translate({
+      feature: "pdf",
       texts: batch.map(({ piece }) => piece.source),
       profileKey: run.profileKey,
     });
@@ -279,9 +280,9 @@ async function translateRange() {
   setBusy(true);
   showStatus("正在准备翻译…");
   try {
-    const settings = await chrome.runtime.sendMessage({ type: "getStatus" });
+    const settings = await chrome.runtime.sendMessage({ type: "getStatus", feature: "pdf" });
     if (run.stale) return;
-    if (!settings?.textConfigured) throw new Error("请先在对照译设置中选择并保存普通翻译引擎。");
+    if (!settings?.textConfigured) throw new Error(settings?.routeError || settings?.error || "请在对照译设置中配置 PDF 文本翻译通道。");
     run.target = settings.target ?? "zh-CN";
     run.profileKey = settings.profileKey;
     clearResults();

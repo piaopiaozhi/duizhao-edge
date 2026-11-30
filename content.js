@@ -68,6 +68,7 @@
   let pendingCaption;
   let captionBlocked = false;
   let captionTarget;
+  let captionProfileKey;
   const videoCache = new Map();
   const floating = topFrame ? globalThis.duizhaoFloating.create({togglePage, request, splitText, onPageModeChange: choosePageMode}) : null;
   const presentationAttributes = new Set(['class', 'style', 'hidden', 'inert', 'open', 'placeholder', 'selected', 'value', 'label', 'type']);
@@ -137,7 +138,8 @@
   }
 
   async function request(texts, source, target, purpose, profileKey) {
-    const response = await globalThis.duizhaoTextTranslation.translate({texts, source, target, purpose, profileKey});
+    const feature = purpose === 'webpage' ? 'webpage' : purpose === 'subtitles' ? 'video' : 'selection';
+    const response = await globalThis.duizhaoTextTranslation.translate({texts, source, target, purpose, profileKey, feature});
     if (!response?.ok) throw new Error(response?.error || '翻译服务暂时不可用，请重试。');
     return response;
   }
@@ -368,7 +370,7 @@
     backgroundScan = automatic;
     if (!automatic) floating?.updatePage('translating');
     try {
-      const config = !automatic && profileKey === undefined ? await chrome.runtime.sendMessage({type: 'getPageTarget'}) : null;
+      const config = !automatic && profileKey === undefined ? await globalThis.duizhaoTextTranslation.getConfig('webpage') : null;
       if (pageSettingsReady) await pageSettingsReady;
       const selectedTarget = target || config?.target || pageTarget;
       const requestedTarget = selectedTarget === 'zh-TW' ? 'zh-TW' : 'zh-CN';
@@ -537,7 +539,7 @@
     const texts = [...new Set([original, ...next.filter(text => text && text.length <= 1000 &&
       !videoCache.has(JSON.stringify([source, text])))])];
     const run = videoRun;
-    const current = request(texts, source, captionTarget);
+    const current = request(texts, source, captionTarget, 'subtitles', captionProfileKey);
     pendingCaption = current;
     current.then(({translations: values}) => {
       if (run !== videoRun) return;
@@ -570,9 +572,10 @@
     }
     captionBlocked = false;
     try {
-      const settings = await chrome.runtime.sendMessage({type: 'getPageTarget'});
+      const settings = await globalThis.duizhaoTextTranslation.getConfig('video');
       if (run !== videoRun) return;
       captionTarget = settings?.target;
+      captionProfileKey = settings?.profileKey;
     } catch (error) {
       showNotice('视频字幕翻译未开启', error.message);
       return;

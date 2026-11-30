@@ -392,10 +392,10 @@
         if (text.length > 6000) throw new Error('单次最多支持 6,000 个字符，请缩小选区。');
         let result;
         if (word) {
-          const config = await globalThis.duizhaoTextTranslation.getConfig();
+          const config = await globalThis.duizhaoTextTranslation.getConfig('selection');
           if (current !== run) return true;
           if (config.engine !== 'local') {
-            result = await chrome.runtime.sendMessage({type: 'lookupTextWord', word, context: wordContext(range),
+            result = await chrome.runtime.sendMessage({type: 'lookupTextWord', feature: 'selection', word, context: wordContext(range),
               profileKey: config.profileKey});
           }
           if (!result || result.fallback) result = await request([word], undefined, undefined, undefined, config.profileKey);

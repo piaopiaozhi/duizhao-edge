@@ -1,14 +1,14 @@
 (() => {
   if (globalThis.duizhaoTextTranslation) return;
 
-  async function getConfig() {
-    const config = await chrome.runtime.sendMessage({type: 'getPageTarget'});
+  async function getConfig(feature) {
+    const config = await chrome.runtime.sendMessage({type: 'getPageTarget', feature});
     if (!config?.ok) throw new Error(config?.error || '无法读取普通翻译设置。');
     return config;
   }
 
   async function translate(message, signal) {
-    const config = await getConfig();
+    const config = await getConfig(message.feature);
     signal?.throwIfAborted();
     if (message.profileKey !== undefined && config.profileKey !== message.profileKey) {
       throw new Error('翻译引擎或模型配置已切换，请重新开始翻译。');

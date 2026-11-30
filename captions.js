@@ -232,7 +232,7 @@ function initCaptions() {
     translating = true;
     updateButtons();
     try {
-      const settings = await globalThis.duizhaoTextTranslation.getConfig();
+      const settings = await globalThis.duizhaoTextTranslation.getConfig('subtitles');
       const language = settings?.target ?? "zh-CN";
       if (target !== undefined && (language !== target || settings.profileKey !== profileKey)) {
         for (const cue of captions.cues) {
@@ -247,7 +247,9 @@ function initCaptions() {
       for (const batch of pendingBatches(captions.cues)) {
         if (stopRequested) break;
         status.textContent = `正在翻译 ${done} / ${captions.cues.length} 条…`;
-        const response = await globalThis.duizhaoTextTranslation.translate({ texts: batch.map((part) => part.text), target, profileKey });
+        const response = await globalThis.duizhaoTextTranslation.translate({
+          feature: "subtitles", texts: batch.map((part) => part.text), target, profileKey,
+        });
         if (!response?.ok) throw new Error(response?.error || "翻译服务没有返回结果。");
         const translations = response.translations;
         if (!Array.isArray(translations) || translations.length !== batch.length

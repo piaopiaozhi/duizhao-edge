@@ -1,4 +1,4 @@
-import {apiEndpoint, formatLatency, modelPresets, presets, readProfileStore, readSettings, targets} from './settings.js';
+import {apiEndpoint, formatLatency, modelPresets, presets, providerNames, readProfileStore, readSettings, targets} from './settings.js';
 import {floatingOrigins, getFloatingStatus} from './floating-access.js';
 import './local-translation.js';
 
@@ -25,8 +25,22 @@ const engineStatus = document.querySelector('#text-engine-status');
 const microsoftFields = document.querySelector('#microsoftFields');
 const microsoftKey = document.querySelector('#microsoftKey');
 const microsoftRegion = document.querySelector('#microsoftRegion');
-const [saveEngineButton, testEngineButton] = engineForm.querySelectorAll('button');
+const toggleMicrosoftFields = document.querySelector('#toggleMicrosoftFields');
+const [saveEngineButton, testEngineButton] = engineForm.querySelectorAll('button[type="submit"]');
+const routeForm = document.querySelector('#textRoutesForm');
+const routeList = document.querySelector('#text-route-list');
+const routesStatus = document.querySelector('#text-routes-status');
+const saveRoutesButton = document.querySelector('#saveTextRoutes');
 const microsoftOrigin = 'https://api.cognitive.microsofttranslator.com/*';
+const featureLabels = {
+  webpage: '网页', selection: '划词', pdf: 'PDF 文本', video: '视频字幕', subtitles: '字幕文件',
+};
+const engineLabels = {
+  default: '跟随默认', local: '浏览器本地翻译', microsoft: '微软翻译', ai: '大模型',
+};
+const customModelOption = '__custom';
+const routeRows = new Map();
+const runningRouteTests = new Set();
 const engineDescriptions = {
   ai: '普通翻译使用下方当前启用的大模型配置。',
   microsoft: '普通翻译使用微软的文本翻译服务。用量计入你的 Azure Translator 资源。',
@@ -35,7 +49,11 @@ const engineDescriptions = {
 const connectionFields = ['name', 'provider', 'baseUrl', 'apiKey'];
 let settingsBusy = false;
 let engineBusy = true;
+let routesBusy = true;
+let microsoftConfigOpen = false;
+let routeMetadataVersion = 0;
 let engineState;
+let savedRoutes = {};
 let pendingProfileSync = false;
 let profileStore;
 let editingProfileId = '';
@@ -217,24 +235,276 @@ async function send(message) {
 }
 
 function showEngineStatus(text, state = '') {
-  engineStatus.textContent = text;
-  engineStatus.dataset.state = state;
-  engineStatus.hidden = !text;
+  renderStatus(engineStatus, text, state);
 }
+
+function renderStatus(element, text, state = '') {
+  element.textContent = text;
+  element.dataset.state = state;
+  element.hidden = !text;
+}
+
+function normalizedRoute(route = {}) {
+  const engine = Object.hasOwn(engineLabels, route.engine) ? route.engine : 'default';
+  const profileId = engine === 'ai' ? route.profileId || '' : '';
+  return {engine, profileId, model: profileId ? route.model || '' : ''};
+}
+
+function rowDraft(row) {
+  return normalizedRoute({engine: row.engine.value, profileId: row.profile.value,
+    model: row.model.value === customModelOption ? row.customModel.value.trim() : row.model.value});
+}
+
+function isRouteDirty(row) {
+  const draft = rowDraft(row);
+  const saved = normalizedRoute(savedRoutes[row.feature]);
+  return draft.engine !== saved.engine || draft.profileId !== saved.profileId || draft.model !== saved.model;
+}
+
+function selectedProfile(id) {
+  return engineState?.profiles?.find(profile => profile.id === id);
+}
+
+function describeProfile(profile) {
+  return `${profile.name} · ${providerNames[profile.provider] || profile.provider} · ${profile.model}`;
+}
+
+function fillRouteModels(row, model = '') {
+  const profile = selectedProfile(row.profile.value);
+  const available = modelPresets[profile?.provider] || [];
+  row.model.replaceChildren(new Option(profile ? `配置默认 · ${profile.model}` : '配置默认', ''),
+    ...available.map(item => new Option(item.label, item.id)), new Option('自定义模型 ID', customModelOption));
+  const custom = model && !available.some(item => item.id === model);
+  row.model.value = custom ? customModelOption : model;
+  row.customModel.value = custom ? model : '';
+}
+
+function fillRoute(row, route) {
+  const active = selectedProfile(engineState?.activeProfileId);
+  row.engine.value = route.engine;
+  row.profile.replaceChildren(new Option(active ? `当前启用 · ${describeProfile(active)}` : '当前启用的大模型配置', ''),
+    ...(engineState?.profiles || []).map(profile => new Option(describeProfile(profile), profile.id)));
+  if (route.profileId && !selectedProfile(route.profileId)) row.profile.add(new Option('已删除的配置', route.profileId));
+  row.profile.value = route.profileId;
+  fillRouteModels(row, route.model);
+}
+
+function resolveRoute(row) {
+  const {engine, profileId, model} = rowDraft(row);
+  const channel = engine === 'default' ? engineState?.engine || 'ai' : engine;
+  const profile = channel === 'ai' ? selectedProfile(profileId || engineState?.activeProfileId) : undefined;
+  return {engine, channel, profile, profileId, model};
+}
+
+function renderRoute(row) {
+  const {engine, channel, profile, profileId, model} = resolveRoute(row);
+  const testing = runningRouteTests.has(row.feature);
+  const pinned = engine === 'ai' && profileId && profile;
+  const custom = Boolean(pinned && row.model.value === customModelOption);
+  row.engine.disabled = routesBusy || testing;
+  row.detail.hidden = engine !== 'ai';
+  row.profile.disabled = row.engine.disabled || row.detail.hidden;
+  row.modelField.hidden = !pinned;
+  row.model.disabled = row.engine.disabled || row.modelField.hidden;
+  row.customField.hidden = !custom;
+  row.customModel.disabled = row.engine.disabled || !custom;
+  row.customModel.required = custom;
+
+  let note = '';
+  let warning = false;
+  if (engineState) {
+    if (channel === 'ai' && !profile) {
+      note = profileId ? '原配置已删除，请重新选择。' : '请在下方新增或启用大模型配置。';
+      warning = true;
+    } else if (channel === 'microsoft' && !engineState.microsoft?.hasKey) {
+      note = '请先配置微软密钥。';
+      warning = true;
+    }
+  }
+  const testReason = note;
+  if (engine === 'default') note = '';
+  row.summary.textContent = note;
+  row.summary.hidden = !note;
+  row.summary.dataset.state = warning ? 'error' : '';
+  const dirty = isRouteDirty(row);
+  row.test.disabled = row.engine.disabled || !engineState || warning || dirty || (custom && !model);
+  row.test.title = dirty ? '请先保存通道分配' : testReason;
+}
+
+function renderRoutes() {
+  routeRows.forEach(renderRoute);
+  saveRoutesButton.disabled = routesBusy || ![...routeRows.values()].some(isRouteDirty);
+}
+
+function syncRoutes(response, resetDraft = false) {
+  routeMetadataVersion += 1;
+  const drafts = new Map([...routeRows.values()].filter(isRouteDirty).map(row => [row.feature, rowDraft(row)]));
+  engineState = response;
+  savedRoutes = response.routes || {};
+  for (const row of routeRows.values()) {
+    const route = (!resetDraft && drafts.get(row.feature)) || normalizedRoute(savedRoutes[row.feature]);
+    fillRoute(row, route);
+  }
+  renderRoutes();
+}
+
+async function refreshRouteMetadata() {
+  const version = ++routeMetadataVersion;
+  try {
+    const response = await send({type: 'getTextEngineStatus'});
+    if (version !== routeMetadataVersion) return;
+    const defaultUnedited = textEngine.value === engineState?.engine;
+    const azureUnedited = !microsoftKey.value && microsoftRegion.value === (engineState?.microsoft?.region || '');
+    syncRoutes(response);
+    if (!engineBusy && defaultUnedited) textEngine.value = response.engine;
+    if (!engineBusy && azureUnedited) microsoftRegion.value = response.microsoft?.region || '';
+    renderTextEngine();
+  } catch (error) {
+    if (version === routeMetadataVersion) renderStatus(routesStatus, error.message, 'error');
+  }
+}
+
+function routeNode(tag, className, text = '') {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  element.textContent = text;
+  return element;
+}
+
+function routeField(label, input) {
+  const field = routeNode('label', '', label);
+  field.append(input);
+  return field;
+}
+
+function createRouteRow(feature, name) {
+  const group = routeNode('div', 'route-row');
+  group.dataset.textFeature = feature;
+  const title = routeNode('span', 'route-feature', name);
+  const engine = document.createElement('select');
+  engine.dataset.routeEngine = '';
+  engine.setAttribute('aria-label', `${name}通道`);
+  engine.replaceChildren(...Object.entries(engineLabels).map(([value, label]) => new Option(label, value)));
+  const test = routeNode('button', '', '测试');
+  test.type = 'button';
+  test.dataset.routeTest = '';
+  test.setAttribute('aria-label', `测试${name}通道`);
+  const detail = routeNode('div', 'route-detail');
+  const profile = document.createElement('select');
+  profile.dataset.routeProfile = '';
+  const model = document.createElement('select');
+  model.dataset.routeModel = '';
+  const modelField = routeField('文本型号', model);
+  const customModel = document.createElement('input');
+  customModel.dataset.routeCustomModel = '';
+  customModel.maxLength = 200;
+  customModel.spellcheck = false;
+  const customField = routeField('自定义模型 ID', customModel);
+  detail.append(routeField('大模型配置', profile), modelField, customField);
+  const summary = routeNode('small', 'route-summary');
+  const result = routeNode('p', 'status route-result');
+  result.dataset.routeResult = '';
+  result.setAttribute('role', 'status');
+  result.hidden = true;
+  group.append(title, engine, test, detail, summary, result);
+  const row = {feature, engine, test, detail, profile, model, modelField, customModel, customField, summary, result};
+  function draftChanged() {
+    renderStatus(result, '');
+    renderStatus(routesStatus, '');
+    renderRoutes();
+  }
+  engine.addEventListener('change', () => {
+    if (engine.value === 'microsoft' && !engineState?.microsoft?.hasKey) {
+      microsoftConfigOpen = true;
+      renderTextEngine();
+    }
+    draftChanged();
+  });
+  profile.addEventListener('change', () => { fillRouteModels(row); draftChanged(); });
+  model.addEventListener('change', draftChanged);
+  customModel.addEventListener('input', draftChanged);
+  test.addEventListener('click', () => void testTextRoute(row));
+  routeRows.set(feature, row);
+  routeList.append(group);
+}
+
+async function testTextRoute(row) {
+  if (row.test.disabled) return;
+  runningRouteTests.add(row.feature);
+  renderRoute(row);
+  try {
+    const {channel, profile, model} = resolveRoute(row);
+    const started = performance.now();
+    let response;
+    if (channel === 'local') {
+      const target = row.feature === 'webpage' || engineState.target === 'en'
+        ? (engineState.target === 'zh-TW' ? 'zh-TW' : 'zh-CN') : engineState.target || 'zh-CN';
+      const translator = globalThis.duizhaoLocalTranslation;
+      renderStatus(row.result, '正在准备语言包并测试…');
+      await translator.prepare('en', target);
+      response = {translations: await translator.translate(['Good morning.'], {source: 'en', target})};
+    } else {
+      renderStatus(row.result, '正在测试…');
+      const saved = await send({type: 'getStatus', feature: row.feature});
+      if (saved.engine !== channel || (channel === 'ai' &&
+          (saved.effectiveProfileId !== profile?.id || saved.effectiveModel !== (model || profile?.model)))) {
+        await refreshRouteMetadata();
+        throw new Error('此通道已更新，请确认新的配置后重新测试。');
+      }
+      response = await send({type: 'testTextEngine', feature: row.feature, profileKey: saved.profileKey});
+    }
+    const elapsed = response.latencyMs ?? performance.now() - started;
+    renderStatus(row.result, ['通过', response.model, formatLatency(elapsed), response.translations?.[0]].filter(Boolean).join(' · '), 'success');
+  } catch (error) {
+    renderStatus(row.result, error.message, 'error');
+  } finally {
+    runningRouteTests.delete(row.feature);
+    renderRoute(row);
+  }
+}
+
+for (const [feature, label] of Object.entries(featureLabels)) createRouteRow(feature, label);
+renderRoutes();
+
+routeForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (saveRoutesButton.disabled) return;
+  const routes = Object.fromEntries([...routeRows.values()].filter(isRouteDirty).map(row => [row.feature, rowDraft(row)]));
+  routesBusy = true;
+  renderRoutes();
+  renderStatus(routesStatus, '正在保存…');
+  try {
+    const response = await send({type: 'saveTextRoutes', routes});
+    syncRoutes(response, true);
+    renderStatus(routesStatus, '已保存通道分配。', 'success');
+  } catch (error) {
+    renderStatus(routesStatus, error.message, 'error');
+  } finally {
+    routesBusy = false;
+    renderRoutes();
+  }
+});
 
 function renderTextEngine() {
   const engine = textEngine.value;
-  engineHelp.textContent = engineDescriptions[engine];
+  const active = selectedProfile(engineState?.activeProfileId);
+  engineHelp.textContent = engine === 'ai' && active ? `当前启用 ${describeProfile(active)}` : engineDescriptions[engine];
+  if (engineState && engine === 'ai' && !active) engineHelp.textContent = '请在下方新增并启用大模型配置。';
   textEngine.disabled = saveEngineButton.disabled = testEngineButton.disabled = engineBusy;
+  toggleMicrosoftFields.disabled = engineBusy;
+  toggleMicrosoftFields.hidden = engine === 'microsoft';
   testEngineButton.hidden = engine === 'ai';
-  microsoftFields.hidden = engine !== 'microsoft';
+  testEngineButton.textContent = engine === 'local' ? '准备并测试本地翻译' : '保存并测试';
+  microsoftFields.hidden = engine !== 'microsoft' && !microsoftConfigOpen;
   microsoftFields.disabled = engineBusy || microsoftFields.hidden;
+  toggleMicrosoftFields.textContent = microsoftConfigOpen ? '收起微软密钥' : '配置微软密钥';
+  toggleMicrosoftFields.setAttribute('aria-expanded', String(!microsoftFields.hidden));
   microsoftKey.required = engine === 'microsoft' && !engineState?.microsoft?.hasKey;
   microsoftKey.placeholder = engineState?.microsoft?.hasKey ? '已保存，留空使用现有密钥' : '粘贴 Key 1 或 Key 2';
 }
 
 async function loadTextEngine() {
-  engineState = await send({type: 'getTextEngineStatus'});
+  syncRoutes(await send({type: 'getTextEngineStatus'}));
   textEngine.value = Object.hasOwn(engineDescriptions, engineState.engine) ? engineState.engine : 'ai';
   microsoftKey.value = '';
   microsoftRegion.value = engineState.microsoft?.region || '';
@@ -246,25 +516,33 @@ textEngine.addEventListener('change', () => {
   renderTextEngine();
 });
 
+toggleMicrosoftFields.addEventListener('click', () => {
+  microsoftConfigOpen = !microsoftConfigOpen;
+  renderTextEngine();
+  if (microsoftConfigOpen) microsoftKey.focus();
+});
+
 engineForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (engineBusy) return;
   const engine = textEngine.value;
   const wantsTest = event.submitter === testEngineButton;
-  const credentials = engine === 'microsoft' ? {key: microsoftKey.value.trim(), region: microsoftRegion.value.trim()} : undefined;
+  const key = microsoftKey.value.trim();
+  const configureMicrosoft = engine === 'microsoft' || (!wantsTest && microsoftConfigOpen && (key || engineState?.microsoft?.hasKey));
+  const credentials = configureMicrosoft ? {key, region: microsoftRegion.value.trim()} : undefined;
   const browserTranslator = globalThis.duizhaoLocalTranslation;
   const browserTarget = engineState?.target === 'zh-TW' ? 'zh-TW' : 'zh-CN';
   let saved = false;
   engineBusy = true;
   renderTextEngine();
   try {
-    if (engine === 'microsoft') {
+    if (configureMicrosoft) {
       showEngineStatus('正在保存…');
       if (!await chrome.permissions.request({origins: [microsoftOrigin]})) {
         throw new Error('尚未获得连接微软翻译的权限。');
       }
     }
-    if (engine === 'local') {
+    if (engine === 'local' && (wantsTest || engineState?.engine !== 'local')) {
       showEngineStatus('正在准备英文到中文的语言包…');
       await browserTranslator.prepare('en', browserTarget, {monitor(monitor) {
         monitor.addEventListener('downloadprogress', event => {
@@ -278,7 +556,7 @@ engineForm.addEventListener('submit', async event => {
     saved = true;
     await loadTextEngine();
     if (!wantsTest || engine === 'ai') {
-      showEngineStatus('普通翻译引擎已保存。', 'success');
+      showEngineStatus(configureMicrosoft ? '已保存默认通道和微软翻译设置。' : '默认通道已保存。', 'success');
       return;
     }
     showEngineStatus('正在翻译一条测试文本…');
@@ -297,9 +575,14 @@ engineForm.addEventListener('submit', async event => {
   }
 });
 
-void loadTextEngine().catch(error => showEngineStatus(error.message, 'error')).finally(() => {
+void loadTextEngine().catch(error => {
+  showEngineStatus(error.message, 'error');
+  renderStatus(routesStatus, error.message, 'error');
+}).finally(() => {
   engineBusy = false;
+  routesBusy = false;
   renderTextEngine();
+  renderRoutes();
 });
 
 for (const [code, label] of Object.entries(targets)) fields.target.append(new Option(label, code));
@@ -437,11 +720,15 @@ async function syncProfileList() {
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.settings) void syncProfileList();
+  if (area !== 'local') return;
+  if (changes.settings) void syncProfileList();
+  if (changes.settings || changes.textEngine || changes.textRoutes) void refreshRouteMetadata();
 });
 
 window.addEventListener('beforeunload', event => {
-  if (!profileStore || settingsBusy || !isDirty()) return;
+  const profileDraft = profileStore && !settingsBusy && isDirty();
+  const routeDraft = !routesBusy && [...routeRows.values()].some(isRouteDirty);
+  if (!profileDraft && !routeDraft) return;
   event.preventDefault();
   event.returnValue = '';
 });
