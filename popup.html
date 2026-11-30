@@ -15,17 +15,21 @@
       <div><h1>对照译</h1><p id="connection" aria-live="polite">正在读取 API 配置…</p></div>
       <button class="settings-link" id="settings" type="button">设置</button>
     </header>
-    <div id="setup" class="setup" hidden>
-      <p>填写模型 API 配置后开始翻译。</p>
-      <button class="primary" id="startSetup" type="button">配置 API</button>
-    </div>
-    <section id="modelControls" class="model-controls" aria-label="模型与测速" hidden>
-      <div class="model-actions">
+    <section id="modelControls" class="model-controls" aria-label="API 配置与测速" hidden>
+      <label id="quickProfileField" class="profile-action" hidden>
+        <span>API 配置</span>
+        <select id="quickProfile"></select>
+      </label>
+      <div id="modelActions" class="model-actions">
         <select id="quickModel" aria-label="选择模型"></select>
         <button id="measureModel" type="button">测速</button>
       </div>
       <p id="modelSpeed" class="status" role="status" hidden></p>
     </section>
+    <div id="setup" class="setup" hidden>
+      <p id="setupCopy">填写模型 API 配置后开始翻译。</p>
+      <button class="primary" id="startSetup" type="button">配置 API</button>
+    </div>
     <section id="pageActions" aria-label="当前网页" class="page-actions">
       <button type="button" class="primary" data-command="pageTranslate">翻译网页</button>
       <div class="row">

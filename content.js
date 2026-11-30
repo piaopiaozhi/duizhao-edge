@@ -41,6 +41,7 @@
   let pageVisible = false;
   let pagePaused = false;
   let pageTarget;
+  let pageProfileKey;
   let frameRevision = 0;
   let scanTimer;
   let scrollTimer;
@@ -119,8 +120,8 @@
     return slices;
   }
 
-  async function request(texts, source, target, purpose) {
-    const response = await chrome.runtime.sendMessage({type: 'translate', texts, source, target, purpose});
+  async function request(texts, source, target, purpose, profileKey) {
+    const response = await chrome.runtime.sendMessage({type: 'translate', texts, source, target, purpose, profileKey});
     if (!response?.ok) throw new Error(response?.error || '翻译服务暂时不可用，请重试。');
     return response;
   }
@@ -161,7 +162,8 @@
 
   function publishFrameState(state) {
     if (!topFrame) return;
-    chrome.runtime.sendMessage({type: 'syncFramePageState', state, target: pageTarget, revision: ++frameRevision}).catch(() => {});
+    chrome.runtime.sendMessage({type: 'syncFramePageState', state, target: pageTarget, profileKey: pageProfileKey,
+      revision: ++frameRevision}).catch(() => {});
   }
 
   function stopPage(state, announce = true) {
@@ -197,7 +199,7 @@
     else void translatePage();
   }
 
-  async function translatePage({automatic = false, target} = {}) {
+  async function translatePage({automatic = false, target, profileKey} = {}) {
     if (translatingPage) return;
     const run = ++pageRun;
     pageVisible = true;
@@ -206,13 +208,16 @@
     backgroundScan = automatic;
     if (!automatic) floating?.updatePage('translating');
     try {
-      const requestedTarget = target || (await chrome.runtime.sendMessage({type: 'getPageTarget'}))?.target;
+      const config = !automatic && profileKey === undefined ? await chrome.runtime.sendMessage({type: 'getPageTarget'}) : null;
+      const requestedTarget = target || config?.target || pageTarget;
+      const requestedProfileKey = profileKey ?? config?.profileKey ?? pageProfileKey;
       if (run !== pageRun) return;
-      if (pageTarget !== requestedTarget) {
+      if (pageTarget !== requestedTarget || pageProfileKey !== requestedProfileKey) {
         translations.forEach(({host}) => host?.remove());
         translations.clear();
         translatedText.clear();
         pageTarget = requestedTarget;
+        pageProfileKey = requestedProfileKey;
       }
       if (!automatic) publishFrameState('active');
       const {items, roots} = pageText.collect();
@@ -269,7 +274,7 @@
           size += next.text.length;
           chunk.push(next);
         }
-        const response = await request(chunk.map(item => item.text), undefined, pageTarget, 'webpage');
+        const response = await request(chunk.map(item => item.text), undefined, pageTarget, 'webpage', pageProfileKey);
         if (run !== pageRun) return;
         chunk.forEach(({group}, part) => {
           group.values.push(response.translations[part]);
@@ -403,22 +408,23 @@
   let embeddedState;
   let embeddedVisible = false;
 
-  function receiveEmbeddedState({state, target, revision}) {
+  function receiveEmbeddedState({state, target, revision, profileKey}) {
     if (!Number.isSafeInteger(revision) || revision < (embeddedState?.revision ?? -1)) return;
-    embeddedState = {state, target, revision};
+    embeddedState = {state, target, revision, profileKey};
     applyEmbeddedState();
   }
 
   function applyEmbeddedState() {
     if (!embeddedState) return;
-    const {state, target} = embeddedState;
+    const {state, target, profileKey} = embeddedState;
     if (state !== 'active') {
       stopPage(state === 'paused' ? 'paused' : 'hidden', false);
       return;
     }
-    if (!embeddedVisible || (pageVisible && !pagePaused && (!target || target === pageTarget))) return;
+    if (!embeddedVisible || (pageVisible && !pagePaused && (!target || target === pageTarget) &&
+        (profileKey === undefined || profileKey === pageProfileKey))) return;
     if (translatingPage) stopPage('hidden', false);
-    void translatePage({target});
+    void translatePage({target, profileKey});
   }
 
   for (const event of ['input', 'change', 'focusin']) {
@@ -445,7 +451,8 @@
       return;
     }
     if (type === 'readFramePageState') {
-      respond({state: pagePaused ? 'paused' : pageVisible ? 'active' : 'hidden', target: pageTarget, revision: frameRevision});
+      respond({state: pagePaused ? 'paused' : pageVisible ? 'active' : 'hidden', target: pageTarget,
+        revision: frameRevision, profileKey: pageProfileKey});
       return;
     }
     if (type === 'pageTranslate') void translatePage();

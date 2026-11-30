@@ -16,7 +16,21 @@
       <p>使用自己的模型账号。翻译内容直接发往你填写的 API 地址，费用由模型服务商结算。</p>
     </header>
     <form class="tool-panel" id="settingsForm" autocomplete="off">
+      <div class="profile-manager">
+        <label>配置
+          <select id="profileSelect"></select>
+        </label>
+        <div class="actions" aria-label="管理配置">
+          <button id="newProfile" type="button">新建</button>
+          <button id="duplicateProfile" type="button" disabled>复制</button>
+          <button id="activateProfile" type="button" disabled>使用此配置</button>
+          <button class="delete-profile" id="deleteProfile" type="button" disabled>删除</button>
+        </div>
+      </div>
       <div class="fields">
+        <label class="wide">配置名称
+          <input id="profileName" type="text" maxlength="60" placeholder="例如 DeepSeek Flash" required>
+        </label>
         <label>服务商
           <select id="provider">
             <option value="openai">OpenAI</option>
@@ -25,7 +39,7 @@
             <option value="custom">自定义 · OpenAI 兼容</option>
           </select>
         </label>
-        <label>目标语言<select id="target"></select></label>
+        <label>全局目标语言<select id="target"></select></label>
         <label class="wide">API 地址
           <input id="baseUrl" type="url" placeholder="https://api.example.com/v1" maxlength="500" required>
           <small id="urlHelp">可填 Base URL，也可填完整的 /chat/completions 地址。</small>
@@ -47,7 +61,7 @@
       </div>
       <label class="check"><input id="jsonMode" type="checkbox"> 文本请求使用 JSON 模式</label>
       <div class="actions">
-        <button class="primary" type="submit">保存</button>
+        <button class="primary" type="submit">保存并使用</button>
         <button type="submit" value="test">保存并测速</button>
       </div>
       <p id="status" class="status" role="status"></p>

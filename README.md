@@ -10,20 +10,22 @@
 
 ## 配置自己的 API
 
-1. 选择服务商和目标语言，填写你在服务商控制台创建的 API 密钥。密钥保存在当前浏览器的扩展设置中，请直接粘贴到设置页，避免发到聊天里。
-2. 检查 API 地址和模型名称。文本模型和图片模型共用同一个 API 地址和密钥。只做文字翻译时，图片模型可留空。
+1. 打开扩展的 **设置**，点击 **新建**，填写方便识别的配置名称，再选择服务商、目标语言和 API 密钥。旧版已保存的配置会自动出现在配置列表中。密钥保存在当前浏览器的扩展设置中。
+2. 用 **模型预设** 一键填入模型名，也可以手动输入任何兼容的模型 ID。每套配置的文本模型和图片模型共用 API 地址和密钥。只做文字翻译时，图片模型可留空。
 3. 点击 **保存并测速**，在 Edge 弹窗中允许扩展连接该 API 域名。扩展会请求翻译一条短文本，并显示所用模型、响应耗时和样例译文。
 
 | 服务商 | 配置 |
 | --- | --- |
 | OpenAI | 预填 `https://api.openai.com/v1`，预设 GPT-6 Luna、GPT-6.1 Terra、GPT-6.2 Sol 和 GPT-6.2 Astra。默认使用 GPT-6 Luna。 [OpenAI 模型目录](https://developers.openai.com/api/docs/models) |
-| DeepSeek | 预填 `https://api.deepseek.com`，文本和图片默认使用 `deepseek-flash`。 [API 文档](https://api-docs.deepseek.com/) · [图片输入](https://api-docs.deepseek.com/guides/vision/) |
+| DeepSeek | 预填 `https://api.deepseek.com`，可选择 DeepSeek Flash 或 DeepSeek V4 Pro。默认文字和图片使用 Flash，V4 Pro 预设也用 Flash 处理图片。 [API 文档](https://api-docs.deepseek.com/) · [图片输入](https://api-docs.deepseek.com/guides/vision/) |
 | 通义千问 · 阿里云百炼 | 从百炼控制台复制密钥所在地域的工作空间 Base URL，文本和图片默认使用 `qwen3.8-flash`。 [百炼兼容接口文档](https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope) |
 | 自定义 · OpenAI 兼容 | 填写可信服务的 HTTPS Base URL 或完整 `/chat/completions` 地址，输入服务商提供的模型名称。本机接口可用 `http://localhost` 或 `http://127.0.0.1`，无需认证时密钥可留空。图片翻译需要接口支持 `image_url` 图片输入。 |
 
 网页文字、查词所需的少量上下文、字幕、PDF 提取的文字和选中的图片，只在发起对应翻译时发送给已配置的 API 服务。
 
-API 配好后，可以在工具栏扩展菜单或设置中的 **模型预设** 直接切换。工具栏的 **测速** 每次会对当前文本模型发一条实际请求并显示耗时，方便用同一条短文本比较模型。自定义接口仍可手动填写模型名。
+可以分别保存 OpenAI、DeepSeek、通义千问以及 OpenAI 兼容的 Chat Completions 接口配置，每套拥有自己的地址、密钥和模型。用 **复制** 可保留地址和密钥，另存一套使用其他模型的配置。
+
+工具栏可直接切换已保存的配置及其模型预设。每次点 **测速** 都会对当前文本模型发送一条新的短请求并显示耗时。切换配置时继续使用同一个目标语言。再次点 **翻译网页** 可用新配置重新翻译当前页面。
 
 ## 开启网页悬浮工具
 
@@ -43,4 +45,4 @@ API 配好后，可以在工具栏扩展菜单或设置中的 **模型预设** �
 
 ## 验证范围
 
-在 Edge 和 Chrome 的独立测试配置中，用模拟 API 验证了侧栏样式、链接点击、动态菜单、可见嵌入页、划词语法及网页逐批显示，也验证了标准字幕轨道、PDF、字幕文件导出和图片翻译。真实服务商 API 和 YouTube 实际播放尚待验证。
+在 Edge 和 Chrome 的独立测试配置中，用模拟 API 验证了旧配置迁移、DeepSeek 预设、多套配置和独立密钥切换、测速，以及网页、划词、字幕、PDF 和图片翻译。真实服务商 API 和 YouTube 实际播放尚待验证。

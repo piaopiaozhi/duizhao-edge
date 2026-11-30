@@ -3,14 +3,20 @@ import {runPageCommand} from './floating-access.js';
 
 const connection = document.querySelector('#connection');
 const setup = document.querySelector('#setup');
+const setupCopy = document.querySelector('#setupCopy');
+const startSetup = document.querySelector('#startSetup');
 const feedback = document.querySelector('#feedback');
 const pageActions = document.querySelector('#pageActions');
 const pageButtons = [...document.querySelectorAll('[data-command]')];
 const modelControls = document.querySelector('#modelControls');
+const quickProfileField = document.querySelector('#quickProfileField');
+const quickProfile = document.querySelector('#quickProfile');
+const modelActions = document.querySelector('#modelActions');
 const quickModel = document.querySelector('#quickModel');
 const measureModel = document.querySelector('#measureModel');
 const modelSpeed = document.querySelector('#modelSpeed');
 let configuredModel;
+let controlsBusy = false;
 
 function showModelStatus(text, state = '') {
   modelSpeed.textContent = text;
@@ -20,17 +26,34 @@ function showModelStatus(text, state = '') {
 
 function renderModelControls(response) {
   configuredModel = response;
-  modelControls.hidden = !response.configured;
+  const profiles = response.profiles || [];
+  quickProfile.replaceChildren(...profiles.map(profile => {
+    const label = profile.name === profile.model ? profile.name : `${profile.name} · ${profile.model}`;
+    return new Option(label, profile.id);
+  }));
+  quickProfile.value = response.profileId || '';
+  quickProfileField.hidden = !profiles.length;
+  modelControls.hidden = !response.configured && !profiles.length;
+  modelActions.hidden = !response.configured;
   const choices = modelPresets[response.provider] || [];
   quickModel.hidden = !choices.length;
   quickModel.replaceChildren(...choices.map(preset => new Option(preset.label, preset.id)));
-  if (!choices.some(preset => preset.id === response.model)) quickModel.prepend(new Option(response.model, response.model));
+  if (response.model && !choices.some(preset => preset.id === response.model)) {
+    quickModel.prepend(new Option(response.model, response.model));
+  }
   quickModel.value = response.model;
-  connection.textContent = response.configured ? `${response.model} · ${targets[response.target] || response.target}` : 'API 尚未配置';
+  if (response.configured) {
+    connection.textContent = `${response.model} · ${targets[response.target] || response.target}`;
+  } else {
+    connection.textContent = profiles.length ? '当前 API 配置不可用' : 'API 尚未配置';
+  }
+  setupCopy.textContent = profiles.length ? '可切换其他配置，或到设置检查当前 API。' : '填写模型 API 配置后开始翻译。';
+  startSetup.textContent = profiles.length ? '管理 API 配置' : '配置 API';
 }
 
 function setModelControlsBusy(busy) {
-  quickModel.disabled = measureModel.disabled = busy;
+  controlsBusy = busy;
+  quickProfile.disabled = quickModel.disabled = measureModel.disabled = busy;
 }
 
 function showError(text) {
@@ -46,7 +69,10 @@ async function showConnection() {
     renderModelControls(response);
     setup.hidden = response.configured;
     pageActions.hidden = !response.configured;
+    feedback.hidden = true;
+    return response;
   } catch (error) {
+    configuredModel = undefined;
     connection.textContent = '无法读取配置';
     pageActions.hidden = true;
     modelControls.hidden = true;
@@ -54,16 +80,35 @@ async function showConnection() {
   }
 }
 
+quickProfile.addEventListener('change', async () => {
+  const id = quickProfile.value;
+  if (controlsBusy || !id || id === configuredModel?.profileId) return;
+  feedback.hidden = true;
+  setModelControlsBusy(true);
+  showModelStatus('正在切换配置…');
+  try {
+    const response = await chrome.runtime.sendMessage({type: 'switchProfile', id});
+    if (!response?.ok) throw new Error(response?.error || '暂时无法切换配置。');
+    if (await showConnection()) showModelStatus(`已切换到 ${response.name}。`);
+  } catch (error) {
+    await showConnection();
+    showModelStatus(error.message, 'error');
+  } finally {
+    setModelControlsBusy(false);
+  }
+});
+
 quickModel.addEventListener('change', async () => {
-  if (!configuredModel?.configured) return;
+  if (controlsBusy || !configuredModel?.configured) return;
   const current = configuredModel;
+  feedback.hidden = true;
   setModelControlsBusy(true);
   showModelStatus('正在切换…');
   try {
-    const response = await chrome.runtime.sendMessage({type: 'setModelPreset', provider: current.provider, id: quickModel.value});
+    const response = await chrome.runtime.sendMessage({type: 'setModelPreset', provider: current.provider,
+      id: quickModel.value, profileId: current.profileId});
     if (!response?.ok) throw new Error(response?.error || '扩展后台未响应。');
-    renderModelControls({...current, ...response});
-    showModelStatus(`已切换到 ${quickModel.selectedOptions[0]?.textContent || response.model}。`);
+    if (await showConnection()) showModelStatus(`已切换到 ${quickModel.selectedOptions[0]?.textContent || response.model}。`);
   } catch (error) {
     await showConnection();
     showModelStatus(error.message, 'error');
@@ -73,10 +118,12 @@ quickModel.addEventListener('change', async () => {
 });
 
 measureModel.addEventListener('click', async () => {
+  if (controlsBusy || !configuredModel?.configured) return;
+  feedback.hidden = true;
   setModelControlsBusy(true);
   showModelStatus('正在发送短文本测速…');
   try {
-    const response = await chrome.runtime.sendMessage({type: 'testApi'});
+    const response = await chrome.runtime.sendMessage({type: 'testApi', profileId: configuredModel.profileId});
     if (!response?.ok) throw new Error(response?.error || '扩展后台未响应。');
     showModelStatus(`${response.model} · ${formatLatency(response.latencyMs)}`, 'success');
   } catch (error) {
@@ -109,7 +156,7 @@ for (const button of document.querySelectorAll('[data-tool]')) {
     window.close();
   });
 }
-for (const button of [document.querySelector('#settings'), document.querySelector('#startSetup')]) {
+for (const button of [document.querySelector('#settings'), startSetup]) {
   button.addEventListener('click', () => void chrome.runtime.openOptionsPage());
 }
 pageActions.hidden = true;

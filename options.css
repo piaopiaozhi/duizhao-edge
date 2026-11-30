@@ -1,4 +1,8 @@
 .options { max-width: 730px; }
+.profile-manager { display: grid; gap: 8px; margin-bottom: 16px; padding-bottom: 15px; border-bottom: 1px solid var(--border); }
+.profile-manager label { display: grid; gap: 5px; font-weight: 650; }
+.profile-manager button { font-size: .88rem; }
+.delete-profile:not(:disabled) { color: var(--danger); }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 13px; }
 .fields label { min-width: 0; display: grid; gap: 5px; align-content: start; font-weight: 650; }
 .fields label.wide { grid-column: 1 / -1; }

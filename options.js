@@ -1,18 +1,29 @@
-import {apiEndpoint, formatLatency, modelPresets, presets, readSettings, targets} from './settings.js';
+import {apiEndpoint, formatLatency, modelPresets, presets, readProfileStore, readSettings, targets} from './settings.js';
 import {floatingOrigins, getFloatingStatus} from './floating-access.js';
 
 const form = document.querySelector('#settingsForm');
 const fields = Object.fromEntries(['provider', 'target', 'baseUrl', 'apiKey', 'model', 'imageModel', 'jsonMode']
   .map(key => [key, document.querySelector(`#${key}`)]));
+fields.name = document.querySelector('#profileName');
 const status = document.querySelector('#status');
 const urlHelp = document.querySelector('#urlHelp');
 const modelPreset = document.querySelector('#modelPreset');
 const modelPresetField = document.querySelector('#modelPresetField');
+const profileSelect = document.querySelector('#profileSelect');
+const newProfile = document.querySelector('#newProfile');
+const duplicateProfile = document.querySelector('#duplicateProfile');
+const activateProfile = document.querySelector('#activateProfile');
+const deleteProfile = document.querySelector('#deleteProfile');
 const buttons = [...form.querySelectorAll('button[type="submit"]')];
 const floatingCheckbox = document.querySelector('#floatingEnabled');
 const floatingStatus = document.querySelector('#floating-status');
-const connectionFields = ['provider', 'target', 'baseUrl', 'apiKey'];
+const connectionFields = ['name', 'provider', 'baseUrl', 'apiKey'];
 let settingsBusy = false;
+let pendingProfileSync = false;
+let profileStore;
+let editingProfileId = '';
+let editorBaseline;
+let credentialOrigin;
 
 async function applyFloatingAccess() {
   const response = await chrome.runtime.sendMessage({type: 'syncFloatingAccess'});
@@ -35,7 +46,7 @@ async function restoreApiPermission(settings) {
     return true;
   }
   try {
-    return (await chrome.permissions.contains({origins})) || await chrome.permissions.request({origins});
+    return await chrome.permissions.contains({origins});
   } catch {
     return false;
   }
@@ -59,7 +70,7 @@ floatingCheckbox.addEventListener('change', async () => {
     const settings = await readSettings();
     await chrome.permissions.remove({origins: floatingOrigins});
     const apiAvailable = await restoreApiPermission(settings);
-    showFloatingStatus(apiAvailable ? '已关闭。' : '已关闭。请点击上方「保存」以重新授权 API 域名。',
+    showFloatingStatus(apiAvailable ? '已关闭。' : '已关闭。请保存配置以重新授权 API 域名。',
       apiAvailable ? 'success' : 'error');
   } catch (error) {
     try {
@@ -90,13 +101,47 @@ function formSettings() {
 }
 
 function currentPresets() {
-  return modelPresets[fields.provider.value] || [];
+  const provider = fields.provider.value;
+  return Object.hasOwn(modelPresets, provider) ? modelPresets[provider] : [];
+}
+
+function isDirty() {
+  return !editorBaseline || Object.entries(formSettings()).some(([key, value]) => editorBaseline[key] !== value);
+}
+
+function discardDraft() {
+  return !isDirty() || window.confirm('放弃当前配置中未保存的更改？');
+}
+
+function renderProfileActions() {
+  const saved = profileStore?.profiles.some(profile => profile.id === editingProfileId);
+  profileSelect.disabled = settingsBusy || !profileStore?.profiles.length;
+  newProfile.disabled = settingsBusy;
+  duplicateProfile.disabled = settingsBusy || !saved;
+  activateProfile.disabled = settingsBusy || !saved || isDirty() || editingProfileId === profileStore.activeProfileId;
+  deleteProfile.disabled = settingsBusy || !saved;
+}
+
+function renderProfileList() {
+  const profiles = profileStore?.profiles || [];
+  profileSelect.replaceChildren(new Option('新配置', ''),
+    ...profiles.map(profile => new Option(
+      profile.name + (profile.id === profileStore.activeProfileId ? '（使用中）' : ''), profile.id,
+    )));
+  profileSelect.value = editingProfileId;
+  renderProfileActions();
 }
 
 function setSettingsBusy(busy) {
   settingsBusy = busy;
+  Object.values(fields).forEach(field => { field.disabled = busy; });
   modelPreset.disabled = busy || !currentPresets().length;
   buttons.forEach(button => { button.disabled = busy; });
+  renderProfileActions();
+  if (!busy && pendingProfileSync) {
+    pendingProfileSync = false;
+    void syncProfileList();
+  }
 }
 
 function showMatchingPreset() {
@@ -120,13 +165,110 @@ function restoreForm(settings) {
   showMatchingPreset();
 }
 
+function originFor(baseUrl) {
+  try {
+    return new URL(baseUrl).origin;
+  } catch {
+    return '';
+  }
+}
+
+function openEditor(values, id = '', duplicate = false) {
+  editingProfileId = id;
+  restoreForm(values);
+  credentialOrigin = values.apiKey ? originFor(values.baseUrl) : '';
+  editorBaseline = duplicate ? null : formSettings();
+  renderProfileList();
+}
+
+function openSavedProfile(id) {
+  const {profiles, target} = profileStore;
+  const profile = profiles.find(item => item.id === id);
+  if (profile) openEditor({...profile, target}, profile.id);
+  else openEditor({...presets.openai, provider: 'openai', name: '', apiKey: '', target});
+}
+
+async function loadProfiles(id) {
+  profileStore = await readProfileStore();
+  openSavedProfile(id ?? profileStore.activeProfileId);
+}
+
+async function send(message) {
+  const response = await chrome.runtime.sendMessage(message);
+  if (!response?.ok) throw new Error(response?.error || '扩展后台未响应。');
+  return response;
+}
+
 for (const [code, label] of Object.entries(targets)) fields.target.append(new Option(label, code));
+
+profileSelect.addEventListener('change', () => {
+  if (discardDraft()) {
+    openSavedProfile(profileSelect.value);
+    showStatus('');
+  } else {
+    profileSelect.value = editingProfileId;
+  }
+});
+
+newProfile.addEventListener('click', () => {
+  if (!discardDraft()) return;
+  const provider = fields.provider.value;
+  openEditor({...presets[provider], provider, name: '', apiKey: '', target: profileStore?.target || 'zh-CN'});
+  showStatus('');
+  fields.name.focus();
+});
+
+duplicateProfile.addEventListener('click', () => {
+  const current = formSettings();
+  const copiedOrigin = credentialOrigin;
+  openEditor({...current, name: `${current.name.slice(0, 57)} 副本`}, '', true);
+  credentialOrigin = copiedOrigin;
+  showStatus('副本已填入。确认模型后保存并使用。');
+  fields.name.select();
+});
+
+activateProfile.addEventListener('click', async () => {
+  if (settingsBusy || !editingProfileId || isDirty()) return;
+  setSettingsBusy(true);
+  try {
+    await send({type: 'switchProfile', id: editingProfileId});
+    await loadProfiles(editingProfileId);
+    showStatus('已切换配置。', 'success');
+  } catch (error) {
+    showStatus(error.message, 'error');
+  } finally {
+    setSettingsBusy(false);
+  }
+});
+
+deleteProfile.addEventListener('click', async () => {
+  if (settingsBusy || !editingProfileId) return;
+  const saved = profileStore.profiles.find(profile => profile.id === editingProfileId);
+  if (!saved) return;
+  const prompt = `删除「${saved.name}」？${isDirty() ? '未保存的更改也会丢失。' : ''}`;
+  if (!window.confirm(prompt)) return;
+  setSettingsBusy(true);
+  try {
+    await send({type: 'deleteProfile', id: editingProfileId});
+    await loadProfiles();
+    showStatus('配置已删除。', 'success');
+  } catch (error) {
+    showStatus(error.message, 'error');
+  } finally {
+    setSettingsBusy(false);
+  }
+});
+
 fields.provider.addEventListener('change', () => {
   restoreForm({...presets[fields.provider.value], apiKey: ''});
+  credentialOrigin = '';
   showStatus('');
+  renderProfileActions();
 });
 
 for (const key of ['model', 'imageModel', 'jsonMode']) fields[key].addEventListener('input', showMatchingPreset);
+for (const field of Object.values(fields)) field.addEventListener('input', renderProfileActions);
+fields.apiKey.addEventListener('input', () => { credentialOrigin = originFor(fields.baseUrl.value.trim()); });
 
 modelPreset.addEventListener('change', async () => {
   if (settingsBusy) return;
@@ -139,73 +281,26 @@ modelPreset.addEventListener('change', async () => {
   fields.imageModel.value = preset.imageModel;
   fields.jsonMode.checked = preset.jsonMode;
   const draft = formSettings();
-  const pending = `已填入 ${preset.id}。点击「保存」应用当前设置。`;
-  const isCurrent = () => Object.entries(formSettings()).every(([key, value]) => value === draft[key]);
+  const pending = `已填入 ${preset.id}。点击「保存并使用」应用当前设置。`;
   setSettingsBusy(true);
   try {
-    const saved = await readSettings();
-    if (!isCurrent()) return;
-    if (!connectionFields.every(key => saved[key] === draft[key]) || !saved.baseUrl) {
+    const latest = await readProfileStore();
+    const saved = latest.profiles.find(profile => profile.id === editingProfileId);
+    if (!saved || saved.id !== latest.activeProfileId || draft.target !== latest.target ||
+        !connectionFields.every(key => saved[key] === draft[key]) || !saved.baseUrl) {
       showStatus(pending);
       return;
     }
     const endpoint = apiEndpoint(saved.baseUrl);
     const authorized = (saved.apiKey || endpoint.loopback) &&
       await chrome.permissions.contains({origins: [endpoint.permission]});
-    if (!isCurrent()) return;
     if (!authorized) {
       showStatus(pending);
       return;
     }
-    const response = await chrome.runtime.sendMessage({type: 'setModelPreset', provider: draft.provider, id: preset.id});
-    if (!isCurrent()) return;
-    if (!response?.ok) throw new Error(response?.error || '暂时无法切换模型。');
+    const response = await send({type: 'setModelPreset', provider: draft.provider, id: preset.id, profileId: saved.id});
+    await loadProfiles(saved.id);
     showStatus(`已切换到 ${response.model || preset.id}。`, 'success');
-  } catch (error) {
-    if (isCurrent()) showStatus(error.message, 'error');
-  } finally {
-    setSettingsBusy(false);
-  }
-});
-
-chrome.storage.onChanged.addListener((changes, area) => {
-  const {oldValue, newValue} = changes.settings || {};
-  if (area !== 'local' || !oldValue || !newValue) return;
-  if (Object.entries(formSettings()).every(([key, value]) => oldValue[key] === value)) restoreForm(newValue);
-});
-
-form.addEventListener('submit', async event => {
-  event.preventDefault();
-  if (settingsBusy) return;
-  const settings = formSettings();
-  setSettingsBusy(true);
-  try {
-    const endpoint = apiEndpoint(settings.baseUrl);
-    if (!settings.model) throw new Error('请填写文本模型。');
-    if (!settings.apiKey && !endpoint.loopback) throw new Error('请填写 API 密钥。');
-    showStatus('正在保存…');
-    const granted = await chrome.permissions.request({origins: [endpoint.permission]});
-    if (!granted) throw new Error('未获准连接这个 API 域名。');
-    const previous = await readSettings();
-    await chrome.storage.local.set({settings});
-    try {
-      const oldPermission = apiEndpoint(previous.baseUrl).permission;
-      const {origins = []} = await chrome.permissions.getAll();
-      if (oldPermission !== endpoint.permission && origins.includes(oldPermission)) {
-        await chrome.permissions.remove({origins: [oldPermission]});
-      }
-    } catch {
-      // There may not be a previously configured domain.
-    }
-    if (event.submitter?.value !== 'test') {
-      showStatus('设置已保存。', 'success');
-      return;
-    }
-    showStatus('设置已保存，正在发送一条短文本测速…');
-    const response = await chrome.runtime.sendMessage({type: 'testApi'});
-    if (!response?.ok) throw new Error(response?.error || '扩展后台未响应。');
-    showStatus(['连接成功', response.model || settings.model, formatLatency(response.latencyMs), response.translations[0]]
-      .filter(Boolean).join(' · '), 'success');
   } catch (error) {
     showStatus(error.message, 'error');
   } finally {
@@ -213,10 +308,84 @@ form.addEventListener('submit', async event => {
   }
 });
 
+async function syncProfileList() {
+  if (!profileStore) return;
+  if (settingsBusy) {
+    pendingProfileSync = true;
+    return;
+  }
+  try {
+    const latest = await readProfileStore();
+    if (settingsBusy) {
+      pendingProfileSync = true;
+      return;
+    }
+    const followsActive = editingProfileId === profileStore.activeProfileId;
+    profileStore = latest;
+    if (editingProfileId && !isDirty()) {
+      openSavedProfile(followsActive ? latest.activeProfileId : editingProfileId);
+    } else {
+      if (!latest.profiles.some(profile => profile.id === editingProfileId)) editingProfileId = '';
+      renderProfileList();
+    }
+  } catch (error) {
+    showStatus(error.message, 'error');
+  }
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.settings) void syncProfileList();
+});
+
+window.addEventListener('beforeunload', event => {
+  if (!profileStore || settingsBusy || !isDirty()) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (settingsBusy) return;
+  const {target, ...profile} = formSettings();
+  let saved;
+  setSettingsBusy(true);
+  try {
+    const endpoint = apiEndpoint(profile.baseUrl);
+    if (!profile.name) throw new Error('请填写配置名称。');
+    if (!profile.model) throw new Error('请填写文本模型。');
+    if (profile.apiKey && credentialOrigin && credentialOrigin !== originFor(profile.baseUrl)) {
+      fields.apiKey.value = '';
+      credentialOrigin = '';
+      throw new Error('API 域名或端口已更改，请重新输入对应的密钥。');
+    }
+    if (!profile.apiKey && !endpoint.loopback) throw new Error('请填写 API 密钥。');
+    showStatus('正在保存…');
+    const granted = await chrome.permissions.request({origins: [endpoint.permission]});
+    if (!granted) throw new Error('未获准连接这个 API 域名。');
+    saved = await send({type: 'saveProfile', id: editingProfileId, profile, target});
+    await loadProfiles(saved.id);
+    if (event.submitter?.value !== 'test') {
+      showStatus('配置已保存并启用。', 'success');
+      return;
+    }
+    showStatus('配置已保存，正在发送一条短文本测速…');
+    const response = await send({type: 'testApi', profileId: saved.id});
+    showStatus(['连接成功', response.model || profile.model, formatLatency(response.latencyMs), response.translations[0]]
+      .filter(Boolean).join(' · '), 'success');
+  } catch (error) {
+    showStatus(saved ? `配置已保存。测速失败。 ${error.message}` : error.message, 'error');
+  } finally {
+    setSettingsBusy(false);
+  }
+});
+
+setSettingsBusy(true);
 try {
-  restoreForm(await readSettings());
+  await loadProfiles();
 } catch (error) {
   showStatus(error.message, 'error');
+} finally {
+  setSettingsBusy(false);
 }
 
 try {

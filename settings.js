@@ -4,6 +4,8 @@ export const targets = {
   it: 'Italiano', ar: 'العربية', vi: 'Tiếng Việt', th: 'ไทย', id: 'Bahasa Indonesia',
 };
 
+export const providerNames = {openai: 'OpenAI', deepseek: 'DeepSeek', qwen: '通义千问', custom: '自定义'};
+
 export const modelPresets = {
   openai: [
     {id: 'gpt-6-luna', label: 'GPT-6 Luna', imageModel: 'gpt-6-luna', jsonMode: true, reasoningEffort: 'none'},
@@ -50,7 +52,30 @@ export function apiEndpoint(baseUrl) {
   return {url: url.href, permission: `${url.protocol}//${url.hostname}/*`, loopback};
 }
 
-export async function readSettings() {
+export async function readProfileStore() {
   const {settings} = await chrome.storage.local.get('settings');
-  return {...defaultSettings, ...settings};
+  const target = Object.hasOwn(targets, settings?.target) ? settings.target : defaultSettings.target;
+  if (Array.isArray(settings?.profiles)) {
+    const profiles = settings.profiles.filter(profile => profile && typeof profile.id === 'string' && profile.id);
+    const activeProfileId = profiles.some(profile => profile.id === settings.activeProfileId)
+      ? settings.activeProfileId : profiles[0]?.id || '';
+    return {target, activeProfileId, profiles};
+  }
+  if (settings && ['baseUrl', 'apiKey', 'model'].some(key => Object.hasOwn(settings, key))) {
+    const {provider, baseUrl, apiKey, model, imageModel, jsonMode} = {...defaultSettings, ...settings};
+    const profileProvider = Object.hasOwn(providerNames, provider) ? provider : 'custom';
+    const profile = {id: 'legacy', name: providerNames[profileProvider], provider: profileProvider,
+      baseUrl, apiKey, model, imageModel, jsonMode};
+    return {target, activeProfileId: profile.id, profiles: [profile]};
+  }
+  return {target, activeProfileId: '', profiles: []};
+}
+
+export function settingsForProfile(store, id = store.activeProfileId) {
+  const profile = store.profiles.find(entry => entry.id === id);
+  return {...defaultSettings, ...profile, target: store.target, profileId: profile?.id || ''};
+}
+
+export async function readSettings() {
+  return settingsForProfile(await readProfileStore());
 }

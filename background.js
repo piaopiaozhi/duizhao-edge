@@ -1,4 +1,4 @@
-import {apiEndpoint, modelPresets, readSettings, targets} from './settings.js';
+import {apiEndpoint, modelPresets, providerNames, readProfileStore, settingsForProfile, targets} from './settings.js';
 import {broadcastFramePageState, floatingOrigins, getFloatingStatus, runPageCommand, syncFloatingAccess} from './floating-access.js';
 
 const cache = new Map();
@@ -7,6 +7,7 @@ const extensionOrigin = chrome.runtime.getURL('');
 const storageReady = chrome.storage.local.setAccessLevel({accessLevel: 'TRUSTED_CONTEXTS'});
 let availableRequests = 3;
 let settingsVersion = 0;
+let profileWrites = Promise.resolve();
 const requestWaiters = [];
 
 const stringField = {type: 'string'};
@@ -29,6 +30,108 @@ function readEndpoint(settings, image = false) {
   const model = image ? settings.imageModel : settings.model;
   if (!model) throw new Error(image ? '请先在设置中填写支持图片输入的模型。' : '请先在设置中填写文本模型。');
   return {...endpoint, model};
+}
+
+function updateProfiles(operation) {
+  const next = profileWrites.then(async () => operation(await readProfileStore()));
+  profileWrites = next.catch(() => {});
+  return next;
+}
+
+function findProfile(store, id) {
+  const profile = store.profiles.find(item => item.id === id);
+  if (!profile) throw new Error('找不到这套 API 配置，请重新选择。');
+  return profile;
+}
+
+function publicProfile({id, name, provider, model, imageModel, jsonMode}) {
+  return {id, name, provider, model, imageModel, jsonMode};
+}
+
+function textProfileKey({profileId, model, revision}) {
+  return JSON.stringify([profileId, model, revision || '']);
+}
+
+function profileText(value, limit, error) {
+  if (typeof value !== 'string' || value.length > limit) throw new Error(error);
+  return value.trim();
+}
+
+async function requireApiPermission(profile) {
+  const endpoint = readEndpoint(profile);
+  if (!(await chrome.permissions.contains({origins: [endpoint.permission]}))) {
+    throw new Error('请在设置中保存这套配置，并授权访问它的 API 域名。');
+  }
+}
+
+async function removeUnusedOrigin(previous, profiles) {
+  if (!previous) return;
+  try {
+    const pattern = apiEndpoint(previous.baseUrl).permission;
+    if (profiles.some(profile => apiEndpoint(profile.baseUrl).permission === pattern)) return;
+    const {origins = []} = await chrome.permissions.getAll();
+    if (origins.includes(pattern)) await chrome.permissions.remove({origins: [pattern]});
+  } catch {
+    // An old or externally revoked host does not affect the newly saved state.
+  }
+}
+
+async function saveProfile(store, message) {
+  const draft = message.profile;
+  if (!draft || !Object.hasOwn(providerNames, draft.provider)) throw new Error('请选择 API 服务商。');
+  const previous = message.id ? findProfile(store, message.id) : null;
+  const model = profileText(draft.model, 200, '请填写有效的文本模型名称。');
+  const name = profileText(draft.name, 80, '请填写不超过 80 个字符的配置名称。');
+  const apiKey = profileText(draft.apiKey ?? '', 2048, 'API 密钥格式不正确。');
+  if (!name) throw new Error('请填写配置名称。');
+  if (/[\r\n]/.test(apiKey)) throw new Error('API 密钥不能包含换行。');
+  const profile = {
+    id: previous?.id || crypto.randomUUID(), name, provider: draft.provider, model, apiKey,
+    baseUrl: profileText(draft.baseUrl, 500, '请填写有效的 API 地址。'),
+    imageModel: profileText(draft.imageModel ?? '', 200, '图片模型名称过长。'), jsonMode: draft.jsonMode === true,
+  };
+  if (previous?.revision) profile.revision = previous.revision;
+  if (!previous || ['baseUrl', 'provider', 'apiKey', 'model', 'jsonMode'].some(key => previous[key] !== profile[key])) {
+    profile.revision = crypto.randomUUID();
+  }
+  await requireApiPermission(profile);
+  const profiles = previous ? store.profiles.map(item => item.id === profile.id ? profile : item) : [...store.profiles, profile];
+  const target = Object.hasOwn(targets, message.target) ? message.target : store.target;
+  await chrome.storage.local.set({settings: {target, activeProfileId: profile.id, profiles}});
+  await removeUnusedOrigin(previous, profiles);
+  return publicProfile(profile);
+}
+
+async function switchProfile(store, id) {
+  const profile = findProfile(store, id);
+  await requireApiPermission(profile);
+  await chrome.storage.local.set({settings: {...store, activeProfileId: profile.id}});
+  return publicProfile(profile);
+}
+
+async function deleteProfile(store, id) {
+  const profile = findProfile(store, id);
+  const profiles = store.profiles.filter(item => item.id !== id);
+  const activeProfileId = store.activeProfileId === id ? profiles[0]?.id || '' : store.activeProfileId;
+  await chrome.storage.local.set({settings: {...store, activeProfileId, profiles}});
+  await removeUnusedOrigin(profile, profiles);
+  return {activeProfileId};
+}
+
+async function setModelPreset(store, message) {
+  const current = findProfile(store, store.activeProfileId);
+  const choices = Object.hasOwn(modelPresets, current.provider) ? modelPresets[current.provider] : [];
+  const preset = choices.find(item => item.id === message.id);
+  if (!preset || current.provider !== message.provider || (message.profileId && message.profileId !== current.id)) {
+    throw new Error('配置已变更，请重新选择模型。');
+  }
+  const {id: model, imageModel, jsonMode} = preset;
+  const next = {...current, model, imageModel, jsonMode};
+  if (current.model !== model || current.jsonMode !== jsonMode) next.revision = crypto.randomUUID();
+  await requireApiPermission(next);
+  const profiles = store.profiles.map(item => item.id === next.id ? next : item);
+  await chrome.storage.local.set({settings: {...store, profiles}});
+  return publicProfile(next);
 }
 
 async function requestModel(settings, endpoint, messages, output) {
@@ -311,7 +414,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const {type} = message;
   if (!['translate', 'getPageTarget', 'lookupWord', 'analyzeGrammar', 'getFloatingStatus', 'syncFramePageState', 'getFramePageState'].includes(type) && !isExtensionPage) return;
   if (!['translate', 'translateImage', 'getStatus', 'getPageTarget', 'testApi', 'lookupWord',
-    'analyzeGrammar', 'getFloatingStatus', 'syncFloatingAccess', 'syncFramePageState', 'getFramePageState', 'setModelPreset'].includes(type)) return;
+    'analyzeGrammar', 'getFloatingStatus', 'syncFloatingAccess', 'syncFramePageState', 'getFramePageState',
+    'setModelPreset', 'saveProfile', 'switchProfile', 'deleteProfile'].includes(type)) return;
 
   (async () => {
     await storageReady;
@@ -322,7 +426,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
           !['active', 'paused', 'hidden'].includes(message.state) || !Number.isSafeInteger(message.revision)) return {};
       if (message.state === 'active' && !(await getFloatingStatus()).enabled) return {};
       const target = Object.hasOwn(targets, message.target) ? message.target : undefined;
-      await broadcastFramePageState(sender.tab.id, message.state, target, message.revision);
+      const profileKey = typeof message.profileKey === 'string' && message.profileKey.length <= 1600 ? message.profileKey : undefined;
+      await broadcastFramePageState(sender.tab.id, message.state, target, message.revision, profileKey);
       return {};
     }
     if (type === 'getFramePageState') {
@@ -335,28 +440,27 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         return {state: 'hidden', revision: 0};
       }
     }
-    const settings = await readSettings();
-    if (type === 'getPageTarget') return {target: settings.target};
-    if (type === 'setModelPreset') {
-      const preset = modelPresets[settings.provider]?.find(item => item.id === message.id);
-      if (!preset || settings.provider !== message.provider) throw new Error('配置已变更，请重新选择模型。');
-      const {id: model, imageModel, jsonMode} = preset;
-      const next = {...settings, model, imageModel, jsonMode};
-      const endpoint = readEndpoint(next);
-      if (!(await chrome.permissions.contains({origins: [endpoint.permission]}))) {
-        throw new Error('请先在设置中保存并授权 API。');
-      }
-      await chrome.storage.local.set({settings: next});
-      return {provider: next.provider, model, imageModel, jsonMode};
-    }
+    if (type === 'saveProfile') return updateProfiles(store => saveProfile(store, message));
+    if (type === 'switchProfile') return updateProfiles(store => switchProfile(store, message.id));
+    if (type === 'deleteProfile') return updateProfiles(store => deleteProfile(store, message.id));
+    if (type === 'setModelPreset') return updateProfiles(store => setModelPreset(store, message));
+    const store = await readProfileStore();
+    const measuredProfile = type === 'testApi' && message.profileId ? findProfile(store, message.profileId) : null;
+    const settings = settingsForProfile(store, measuredProfile?.id);
+    if (type === 'getPageTarget') return {target: store.target, profileKey: textProfileKey(settings)};
     if (Object.hasOwn(targets, message.target)) settings.target = message.target;
-    if (type === 'translate') return {...await translate(settings, message.texts, message.source, true, message.purpose), target: settings.target};
+    if (type === 'translate') {
+      if (message.profileKey !== undefined && message.profileKey !== textProfileKey(settings)) {
+        throw new Error('模型配置已切换。请继续翻译，以使用新的配置。');
+      }
+      return {...await translate(settings, message.texts, message.source, true, message.purpose), target: settings.target};
+    }
     if (type === 'lookupWord') return lookupWord(settings, message.word, message.context);
     if (type === 'analyzeGrammar') return analyzeGrammar(settings, message.text, message.includeTranslation);
     if (type === 'testApi') {
       const start = performance.now();
       const result = await translate(settings, ['Good morning.'], 'en', false);
-      return {...result, latencyMs: Math.round(performance.now() - start), model: settings.model};
+      return {...result, latencyMs: Math.round(performance.now() - start), model: settings.model, profileId: settings.profileId};
     }
     if (type === 'translateImage') return translateImage(settings, message.imageDataUrl);
     let configured = false;
@@ -366,7 +470,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     } catch {
       // Settings can be incomplete before the first use.
     }
-    return {configured, provider: settings.provider, target: settings.target, model: settings.model, imageModel: settings.imageModel};
+    const profiles = store.profiles.map(({id, name, provider, model}) => ({id, name, provider, model}));
+    return {configured, provider: settings.provider, target: settings.target, model: settings.model,
+      imageModel: settings.imageModel, profileId: settings.profileId, profiles};
   })().then(result => respond({ok: true, ...result}), error => respond({ok: false, error: error.message}));
   return true;
 });
