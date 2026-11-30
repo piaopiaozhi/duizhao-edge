@@ -3,6 +3,7 @@
 
   const grammarLimit = 3500;
   const wordSegmenter = new Intl.Segmenter(undefined, {granularity: 'word'});
+  const sentenceSegmenter = new Intl.Segmenter(undefined, {granularity: 'sentence'});
   const css = new CSSStyleSheet();
   css.replaceSync(`
     :host { all: initial; color: #162e27; font: 14px/1.5 system-ui, "Microsoft YaHei UI", sans-serif; }
@@ -24,10 +25,13 @@
     .panel { margin: 0; width: min(360px, calc(100vw - 20px)); max-height: min(52vh, 420px); overflow: auto;
       background: #fbfaf5; border: 1px solid #cbd9ce; border-radius: 13px; padding: 13px 15px;
       box-shadow: 0 10px 38px #10392e39; user-select: text; overscroll-behavior: contain; }
-    .panel[data-grammar] { width: min(460px, calc(100vw - 20px)); max-height: min(66vh, 560px); }
+    .panel[data-grammar] { width: min(560px, calc(100vw - 20px)); max-height: min(76vh, 650px); }
     .panel:focus { outline: none; }
-    header { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
-    h2, h3, h4, p, ol, ul { margin: 0; }
+    .panel > header { position: sticky; top: -13px; z-index: 1; display: flex; gap: 10px; align-items: flex-start;
+      justify-content: space-between; margin: -13px -15px 0; padding: 13px 15px 8px; background: #fbfaf5; }
+    .panel[data-grammar] > header { border-bottom: 1px solid #dbe3d9; }
+    .panel-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+    h2, p, ol { margin: 0; }
     h2 { font-size: 17px; line-height: 1.25; overflow-wrap: anywhere; }
     .phonetic { color: #526c61; font-size: 12px; margin-top: 3px; overflow-wrap: anywhere; }
     .close { flex: none; width: 26px; height: 26px; padding: 0; border: 1px solid #d1ddd3; border-radius: 6px;
@@ -40,20 +44,9 @@
     .example { color: #526c61; font-size: 12px; margin-top: 4px; }
     .context { border-radius: 6px; background: #e7efe5; padding: 6px 8px; margin-bottom: 9px; }
     .source { color: #526c61; font-size: 12px; margin-bottom: 8px; }
-    .grammar-action { margin-top: 10px; padding: 4px 9px; border: 1px solid #cbd9ce; border-radius: 7px;
+    .grammar-action { min-height: 26px; padding: 3px 8px; border: 1px solid #cbd9ce; border-radius: 7px;
       color: #245140; background: #ebf1e9; font-size: 12px; font-weight: 650; }
-    .grammar-action:hover:not(:disabled) { background: #dcebe0; }
-    .grammar-action:disabled { cursor: wait; opacity: .65; }
-    .grammar { display: grid; gap: 8px; border-top: 1px solid #dbe3d9; margin-top: 12px; padding-top: 10px; }
-    .grammar h3 { font-size: 15px; }
-    .grammar h4 { color: #245140; font-size: 12px; }
-    .grammar .main-clause { padding: 8px 9px; border-radius: 7px; background: #e7efe5; }
-    .grammar .main-clause p { white-space: pre-wrap; margin-top: 3px; }
-    .grammar :is(ol, ul) { padding-inline-start: 20px; display: grid; gap: 8px; }
-    .grammar strong { color: #245140; font-size: 12px; }
-    .grammar .quote { margin: 3px 0; padding-inline-start: 7px; border-inline-start: 2px solid #9ebdad;
-      color: #435c51; font-size: 13px; white-space: pre-wrap; }
-    .grammar-status:not(:empty) { margin-top: 8px; }
+    .grammar-action:hover { background: #dcebe0; }
     .error { color: #9b3227; }
   `);
 
@@ -86,38 +79,25 @@
       /\b(?:although|because|though|unless|whereas|whether|which|whose|whom|who|that|even if)\b/iu.test(text));
   }
 
+  function grammarSentences(text) {
+    const sentences = [];
+    for (const {segment} of sentenceSegmenter.segment(text)) {
+      const previous = sentences.at(-1);
+      // Keep common English honorifics with the following name.
+      if (previous && /\b(?:Mr|Mrs|Ms|Mx|Dr|Prof|Rev|Capt|Gen|Sgt|Lt)\.[ \t]+$/u.test(previous) && /^\p{Lu}/u.test(segment)) {
+        sentences[sentences.length - 1] += segment;
+      } else {
+        sentences.push(segment);
+      }
+    }
+    return sentences.map(sentence => sentence.trim().replace(/\s+/gu, ' '))
+      .filter(sentence => sentence.length <= grammarLimit && /\p{L}/u.test(sentence));
+  }
+
   async function analyzeGrammar(text) {
     const result = await chrome.runtime.sendMessage({type: 'analyzeGrammar', text});
     if (!result?.ok) throw new Error(result?.error || '暂时无法解析语法，请重试。');
     return result;
-  }
-
-  function renderGrammar(result) {
-    const section = createElement('section', 'grammar');
-    section.lang = 'zh-CN';
-    const main = createElement('div', 'main-clause');
-    main.append(createElement('h4', '', '句子主干'), createElement('p', '', result.mainClause));
-    section.append(createElement('h3', '', '语法解析'), main);
-    for (const {label, tag, items} of [
-      {label: '分句与修饰', tag: 'ol', items: result.structure},
-      {label: '语法难点', tag: 'ul', items: result.notes},
-    ]) {
-      if (!items.length) continue;
-      const list = createElement(tag);
-      for (const item of items) {
-        const line = createElement('li');
-        if (item.role) line.append(createElement('strong', '', item.role));
-        if (item.quote) {
-          const quote = createElement('p', 'quote', item.quote);
-          quote.dir = 'auto';
-          line.append(quote);
-        }
-        line.append(createElement('p', '', item.explanation));
-        list.append(line);
-      }
-      section.append(createElement('h4', '', label), list);
-    }
-    return section;
   }
 
   function captureSelection() {
@@ -152,9 +132,12 @@
     const heading = createElement('div');
     const title = createElement('h2');
     const pronunciation = createElement('p', 'phonetic');
+    const headerActions = createElement('div', 'panel-actions');
+    const grammarAction = createElement('button', 'grammar-action', '解析语法');
     const close = createElement('button', 'close', '×');
     const details = createElement('div', 'details');
-    ball.type = dot.type = close.type = 'button';
+    ball.type = dot.type = grammarAction.type = close.type = 'button';
+    grammarAction.hidden = true;
     dot.title = '翻译选中文字';
     dot.setAttribute('aria-label', dot.title);
     dot.setAttribute('aria-haspopup', 'dialog');
@@ -167,7 +150,8 @@
     details.setAttribute('aria-live', 'polite');
     progress.setAttribute('role', 'status');
     heading.append(title, pronunciation);
-    header.append(heading, close);
+    headerActions.append(grammarAction, close);
+    header.append(heading, headerActions);
     panel.append(header, details);
     root.append(ball, progress, dot, panel);
     panel.hidden = dot.hidden = progress.hidden = true;
@@ -179,6 +163,7 @@
     let listening;
     let selectionFrame;
     let draggingSelection = false;
+    let grammarView;
 
     function place() {
       if (draggingSelection && !activeSelection) {
@@ -189,6 +174,11 @@
       if (!range?.commonAncestorContainer.isConnected) {
         dot.hidden = true;
         if (activeSelection) closePanel();
+        return;
+      }
+      if (panel.hasAttribute('data-grammar')) {
+        panel.style.left = `${Math.max(10, (innerWidth - panel.offsetWidth) / 2)}px`;
+        panel.style.top = `${Math.max(12, Math.min(90, innerHeight * .1))}px`;
         return;
       }
       const rects = [...range.getClientRects()];
@@ -234,6 +224,7 @@
       run += 1;
       activeSelection = undefined;
       panel.hidden = true;
+      resetGrammar();
       scheduleSelection();
       if (restoreFocus && selection) {
         place();
@@ -263,35 +254,59 @@
       details.replaceChildren(source, translated);
     }
 
+    function resetGrammar() {
+      grammarView?.destroy();
+      grammarView = undefined;
+      grammarAction.hidden = true;
+      grammarAction.onclick = null;
+      details.setAttribute('aria-live', 'polite');
+      panel.removeAttribute('data-grammar');
+    }
+
     function addGrammarAction(text, current) {
-      const button = createElement('button', 'grammar-action', '解析语法');
-      const status = createElement('p', 'grammar-status');
-      button.type = 'button';
-      details.append(button, status);
-      button.addEventListener('click', async () => {
-        if (current !== run || button.disabled) return;
-        button.disabled = true;
-        status.classList.remove('error');
-        status.textContent = '正在解析语法…';
-        place();
-        try {
-          const result = await analyzeGrammar(text);
-          if (current !== run) return;
-          const section = renderGrammar(result);
-          section.tabIndex = -1;
-          panel.setAttribute('data-grammar', '');
-          status.replaceWith(section);
-          button.remove();
-          place();
-          section.focus({preventScroll: true});
-        } catch (error) {
-          if (current !== run) return;
-          status.classList.add('error');
-          status.textContent = error.message;
-          button.disabled = false;
-          place();
+      const sentences = grammarSentences(text);
+      if (!sentences.length || !globalThis.duizhaoGrammarView) return;
+      const translated = [...details.childNodes];
+      let translationPosition = 0;
+      grammarAction.hidden = false;
+      grammarAction.onclick = () => {
+        if (current !== run) return;
+        translationPosition = panel.scrollTop;
+        grammarAction.hidden = true;
+        title.textContent = '语法拆解';
+        panel.setAttribute('data-grammar', '');
+        details.removeAttribute('aria-live');
+        if (!grammarView) {
+          grammarView = globalThis.duizhaoGrammarView.create({
+            sentences, onAnalyze: analyzeGrammar,
+            async onLookup(word, sentence, offset = sentence.indexOf(word)) {
+              const context = sentence.slice(Math.max(0, offset - 155), Math.max(0, offset) + 240);
+              const result = await chrome.runtime.sendMessage({type: 'lookupWord', word, context});
+              if (!result?.ok) throw new Error(result?.error || '暂时无法查询词义。');
+              return result;
+            },
+            onBack() {
+              if (current !== run) return;
+              panel.removeAttribute('data-grammar');
+              title.textContent = '划词翻译';
+              details.replaceChildren(...translated);
+              details.setAttribute('aria-live', 'polite');
+              grammarAction.hidden = false;
+              panel.scrollTop = translationPosition;
+              place();
+              grammarAction.focus({preventScroll: true});
+            },
+            onResize() {
+              if (current === run && panel.hasAttribute('data-grammar')) place();
+            },
+          });
         }
-      });
+        details.replaceChildren(grammarView.element);
+        panel.scrollTop = 0;
+        place();
+        panel.focus({preventScroll: true});
+        grammarView.start();
+      };
     }
 
     async function openSelection(picked = captureSelection()) {
@@ -299,13 +314,12 @@
       mount();
       const current = ++run;
       activeSelection = picked;
+      resetGrammar();
       const {text, range} = picked;
       const word = selectedWord(text);
-      const canAnalyze = !word && text.length <= grammarLimit && /\p{L}/u.test(text) && isComplexSentence(text);
       title.textContent = word || '划词翻译';
       pronunciation.textContent = '';
       details.replaceChildren(createElement('p', '', word ? '正在查询…' : '正在翻译…'));
-      panel.removeAttribute('data-grammar');
       dot.hidden = true;
       panel.hidden = false;
       panel.scrollTop = 0;
@@ -323,7 +337,7 @@
           renderDictionary(result);
         } else {
           showTranslation(text, result.translations.join('\n'));
-          if (canAnalyze) addGrammarAction(text, current);
+          if (isComplexSentence(text)) addGrammarAction(text, current);
         }
       } catch (error) {
         if (current !== run) return true;
