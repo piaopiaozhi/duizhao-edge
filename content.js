@@ -381,6 +381,10 @@
   }
 
   async function toggleVideo() {
+    if (location.hostname === 'www.youtube.com' && location.pathname === '/watch') {
+      if (!globalThis.duizhaoYouTube?.toggle()) showNotice('YouTube 双语字幕', '播放器就绪后，请点击工具栏的「译」。', true);
+      return;
+    }
     const run = ++videoRun;
     if (videoInterval) {
       clearInterval(videoInterval);

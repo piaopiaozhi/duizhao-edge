@@ -1,0 +1,3 @@
+#movie_player[data-duizhao-youtube-captions] .ytp-caption-window-container {
+  visibility: hidden !important;
+}

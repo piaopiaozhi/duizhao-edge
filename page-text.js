@@ -2,7 +2,8 @@
   if (globalThis.duizhaoPageText) return;
 
   const excluded = 'head, script, style, noscript, template, pre, iframe, object, embed, canvas, svg, math, ' +
-    'audio, video, datalist, option, optgroup, [hidden], [contenteditable]:not([contenteditable="false"]), [data-duizhao]';
+    'audio, video, datalist, option, optgroup, .ytp-caption-window-container, [hidden], ' +
+    '[contenteditable]:not([contenteditable="false"]), [data-duizhao]';
   const prose = 'p, h1, h2, h3, h4, h5, h6, li, blockquote, figcaption, dt, dd, td, th, [role="paragraph"]';
   const controls = 'a, button, label, summary, [role="button"], [role="link"], [role="menuitem"], ' +
     '[role="menuitemcheckbox"], [role="menuitemradio"], [role="tab"], [role="option"], ' +
