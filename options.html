@@ -10,11 +10,17 @@
 </head>
 <body class="tool-page">
   <main class="tool-shell options">
-    <header class="tool-header">
+    <header class="tool-header settings-index">
       <p class="eyebrow">对照译</p>
       <h1>翻译设置</h1>
+      <nav class="settings-nav" aria-label="设置导航">
+        <a href="#routing" aria-current="location">翻译通道</a>
+        <a href="#textEngineForm">默认服务</a>
+        <a href="#settingsForm">大模型配置</a>
+        <a href="#floating">悬浮控件</a>
+      </nav>
     </header>
-    <section class="tool-panel routing-panel" aria-labelledby="text-routes-heading">
+    <section class="tool-panel routing-panel" id="routing" tabindex="-1" aria-labelledby="text-routes-heading">
       <h2 id="text-routes-heading">翻译通道</h2>
       <p class="hint">为每项操作选择翻译引擎。大模型通道可以指定已保存的配置和文本型号。</p>
       <form id="textRoutesForm" class="routing-form" autocomplete="off">
@@ -24,36 +30,36 @@
           <p id="text-routes-status" class="status" role="status" hidden></p>
         </div>
       </form>
-      <form class="engine-settings" id="textEngineForm" aria-labelledby="text-engine-heading" autocomplete="off">
-        <h3 id="text-engine-heading">默认通道与服务设置</h3>
-        <label class="engine-choice">跟随默认时使用
-          <select id="textEngine" aria-describedby="text-engine-help" disabled>
-            <option value="ai">当前大模型配置</option>
-            <option value="microsoft">微软翻译 · Azure F0</option>
-            <option value="local">浏览器本地翻译 · 免密钥</option>
-          </select>
-        </label>
-        <p id="text-engine-help" class="hint"></p>
-        <div class="actions engine-tools">
-          <button id="toggleMicrosoftFields" type="button" aria-controls="microsoftFields" aria-expanded="false" disabled>配置微软密钥</button>
-        </div>
-        <fieldset id="microsoftFields" class="fields engine-credentials" aria-label="微软翻译凭据" hidden disabled>
-          <label>Azure Translator 密钥
-            <input id="microsoftKey" type="password" maxlength="256" spellcheck="false" autocomplete="off" placeholder="粘贴 Key 1 或 Key 2">
-          </label>
-          <label>资源区域
-            <input id="microsoftRegion" maxlength="32" spellcheck="false" autocomplete="off" placeholder="例如 eastus，全局资源可留空" pattern="[A-Za-z0-9]+">
-          </label>
-          <p class="hint engine-terms">创建 Azure Translator 资源时可选 F0 免费层。<a href="https://learn.microsoft.com/en-us/azure/ai-services/translator/how-to/create-translator-resource" target="_blank" rel="noopener noreferrer">微软开通指南</a></p>
-        </fieldset>
-        <div class="actions">
-          <button class="primary" type="submit" disabled>保存并使用</button>
-          <button type="submit" value="test" hidden disabled>保存并测试</button>
-        </div>
-        <p id="text-engine-status" class="status" role="status" hidden></p>
-      </form>
     </section>
-    <form class="tool-panel" id="settingsForm" aria-labelledby="model-settings-heading" autocomplete="off">
+    <form class="tool-panel engine-settings" id="textEngineForm" tabindex="-1" aria-labelledby="text-engine-heading" autocomplete="off">
+      <h2 id="text-engine-heading">默认通道与服务设置</h2>
+      <label class="engine-choice">跟随默认时使用
+        <select id="textEngine" aria-describedby="text-engine-help" disabled>
+          <option value="ai">当前大模型配置</option>
+          <option value="microsoft">微软翻译 · Azure F0</option>
+          <option value="local">浏览器本地翻译 · 免密钥</option>
+        </select>
+      </label>
+      <p id="text-engine-help" class="hint"></p>
+      <div class="actions engine-tools">
+        <button id="toggleMicrosoftFields" type="button" aria-controls="microsoftFields" aria-expanded="false" disabled>配置微软密钥</button>
+      </div>
+      <fieldset id="microsoftFields" class="fields engine-credentials" aria-label="微软翻译凭据" hidden disabled>
+        <label>Azure Translator 密钥
+          <input id="microsoftKey" type="password" maxlength="256" spellcheck="false" autocomplete="off" placeholder="粘贴 Key 1 或 Key 2">
+        </label>
+        <label>资源区域
+          <input id="microsoftRegion" maxlength="32" spellcheck="false" autocomplete="off" placeholder="例如 eastus，全局资源可留空" pattern="[A-Za-z0-9]+">
+        </label>
+        <p class="hint engine-terms">创建 Azure Translator 资源时可选 F0 免费层。<a href="https://learn.microsoft.com/en-us/azure/ai-services/translator/how-to/create-translator-resource" target="_blank" rel="noopener noreferrer">微软开通指南</a></p>
+      </fieldset>
+      <div class="actions">
+        <button class="primary" type="submit" disabled>保存并使用</button>
+        <button type="submit" value="test" hidden disabled>保存并测试</button>
+      </div>
+      <p id="text-engine-status" class="status" role="status" hidden></p>
+    </form>
+    <form class="tool-panel" id="settingsForm" tabindex="-1" aria-labelledby="model-settings-heading" autocomplete="off">
       <h2 id="model-settings-heading">大模型配置</h2>
       <div class="profile-manager">
         <label>配置
@@ -105,7 +111,7 @@
       </div>
       <p id="status" class="status" role="status"></p>
     </form>
-    <section class="tool-panel floating-settings" aria-labelledby="floating-heading">
+    <section class="tool-panel floating-settings" id="floating" tabindex="-1" aria-labelledby="floating-heading">
       <h2 id="floating-heading">网页悬浮控件</h2>
       <label class="check">
         <input id="floatingEnabled" type="checkbox" aria-describedby="floating-help" disabled>

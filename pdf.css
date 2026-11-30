@@ -1,18 +1,36 @@
-.pdf-file {
-  display: grid;
-  gap: .55rem;
-  justify-items: start;
-  width: fit-content;
-  max-width: 100%;
+.pdf-import {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .7rem 1rem;
 }
 
-.pdf-file input {
-  max-width: 100%;
+.pdf-file {
+  position: relative;
+  padding: .5em 1em;
+  border: 1px solid #cbd1e8;
+  border-radius: 9px;
+  background: var(--soft);
+  color: var(--accent-strong);
+  font-weight: 600;
+  cursor: pointer;
 }
+.pdf-file input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: inherit;
+}
+.pdf-file:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+.pdf-file:hover:has(input:enabled) { border-color: #aeb7da; background: #e3e7f8; }
+.pdf-file:has(input:disabled) { cursor: default; background: var(--paper); color: var(--muted); }
 
 .pdf-document {
   overflow-wrap: anywhere;
-  margin-block: .7rem 0;
+  min-width: 0;
+  color: var(--muted);
 }
 
 .pdf-controls .status:not(:empty) {
@@ -31,7 +49,9 @@
 }
 
 .pdf-options {
-  margin-top: 1rem;
+  margin-top: 1.35rem;
+  padding-top: 1.2rem;
+  border-top: 1px solid var(--line);
 }
 
 .pdf-range {
@@ -42,7 +62,8 @@
 }
 
 .pdf-range legend {
-  margin-bottom: .35rem;
+  margin-bottom: .55rem;
+  font-weight: 600;
 }
 
 .pdf-range label, .pdf-view {
@@ -65,15 +86,19 @@
 }
 
 .pdf-page-result h2 {
-  margin-block: 0 .85rem;
-  font-size: 1rem;
+  margin-block: 0 1.3rem;
+  color: var(--muted);
+  font-size: .95rem;
 }
 
 .pdf-result-pair {
-  margin-block: 0 1.1rem;
+  margin-block: 0 1.4rem;
   overflow-wrap: anywhere;
-  line-height: 1.7;
+  line-height: 1.8;
 }
+.pdf-result-pair:last-child { margin-bottom: 0; }
+.pdf-source { color: var(--muted); }
+.pdf-results[data-view="original"] .pdf-source { color: var(--ink); }
 
 .pdf-result-pair p {
   margin: 0;
@@ -81,10 +106,10 @@
 }
 
 .pdf-result-pair .pdf-translation {
-  margin-top: .35rem;
-  border-inline-start: .16rem solid var(--border, #b9cfc1);
-  padding-inline-start: .75rem;
-  color: var(--accent-strong, #144a37);
+  margin-top: .55rem;
+  border-inline-start: 2px solid #bac2ea;
+  padding-inline-start: .9rem;
+  color: var(--ink);
 }
 
 .pdf-results[data-view="original"] .pdf-translation,
@@ -148,7 +173,7 @@
     break-inside: avoid;
   }
 
-  .pdf-result-pair .pdf-translation {
+  .pdf-page-result h2, .pdf-results .pdf-source, .pdf-result-pair .pdf-translation {
     color: #000;
     border-color: #aaa;
   }

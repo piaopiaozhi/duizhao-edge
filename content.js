@@ -16,13 +16,16 @@
   const localWrites = new WeakMap();
   const pageSheet = new CSSStyleSheet();
   pageSheet.replaceSync(`
-    :host { all: initial; color: #153b32; font: 14px/1.5 system-ui, sans-serif; }
-    section { background: #fbfaf5; border: 1px solid #c8d9ce; border-radius: 14px; padding: 13px 14px;
-      box-shadow: 0 8px 30px #16392c36; display: grid; gap: 7px; overflow: auto; max-height: 55vh; }
-    header { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-weight: 700; }
-    button { border: 0; color: #153b32; background: #e2eee5; padding: 3px 8px; border-radius: 6px;
-      font: inherit; cursor: pointer; }
-    p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+    :host { all: initial; color-scheme: light; color: #23283a; font: 14px/1.6 "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif; }
+    section { background: white; border: 1px solid #dce0ec; border-radius: 16px; padding: 15px 17px;
+      box-shadow: 0 14px 44px -12px #23283a38, 0 3px 10px #23283a0d; display: grid; gap: 8px; overflow: auto; max-height: 55vh; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-weight: 650; }
+    button { border: 0; color: #565e73; background: #f2f3f8; padding: 5px 10px; border-radius: 7px;
+      font: 600 12px/1.55 "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif; cursor: pointer; }
+    button:hover { background: #e9ebf5; }
+    button:focus-visible { outline: 2px solid #515ab1; outline-offset: 2px; }
+    [data-page-retry] { justify-self: start; background: #edf0fb; color: #444d9a; }
+    p { margin: 0; color: #565e73; white-space: pre-wrap; overflow-wrap: anywhere; }
   `);
   const translationSheet = new CSSStyleSheet();
   translationSheet.replaceSync(`
@@ -43,9 +46,9 @@
   const videoSheet = new CSSStyleSheet();
   videoSheet.replaceSync(`
     :host { all: initial; display: block; text-align: center; }
-    div { display: inline-block; max-width: 100%; box-sizing: border-box; border-radius: 7px;
-      color: white; background: #101d19dc; padding: .35em .65em; font: 650 clamp(14px, 1.7vw, 23px)/1.35 system-ui, sans-serif; }
-    span { display: block; color: #b6f3dc; white-space: pre-line; overflow-wrap: anywhere; }
+    div { display: inline-block; max-width: 100%; box-sizing: border-box; border-radius: .55em;
+      color: white; background: #151722e8; padding: .38em .8em; font: 600 clamp(14px, 1.7vw, 23px)/1.45 "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif; }
+    span { display: block; white-space: pre-line; overflow-wrap: anywhere; }
   `);
 
   let pageRun = 0;
@@ -108,8 +111,8 @@
     if (!notice?.host.isConnected) {
       const {host, root} = createHost('div', pageSheet);
       host.dataset.duizhao = 'page-notice';
-      Object.assign(host.style, {position: 'fixed', right: '16px', bottom: '16px', zIndex: '2147483647',
-        width: 'min(350px, calc(100vw - 32px))'});
+      Object.assign(host.style, {position: 'fixed', left: '16px', bottom: 'max(16px, env(safe-area-inset-bottom))',
+        zIndex: '2147483646', width: 'min(350px, calc(100vw - 88px))'});
       const section = document.createElement('section');
       const header = document.createElement('header');
       const heading = document.createElement('span');

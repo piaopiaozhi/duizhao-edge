@@ -17,8 +17,13 @@
     </header>
 
     <section class="tool-panel pdf-controls" aria-label="PDF 翻译设置">
-      <label class="pdf-file">选择 PDF <input id="pdf-file" type="file" accept="application/pdf,.pdf"></label>
-      <p id="pdf-document" class="pdf-document" hidden></p>
+      <div class="pdf-import">
+        <label class="pdf-file">
+          选择 PDF 文件
+          <input id="pdf-file" type="file" accept="application/pdf,.pdf" aria-describedby="pdf-document">
+        </label>
+        <p id="pdf-document" class="pdf-document" hidden></p>
+      </div>
 
       <div id="pdf-options" class="pdf-options" hidden>
         <fieldset class="pdf-range">

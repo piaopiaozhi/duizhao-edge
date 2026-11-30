@@ -10,6 +10,7 @@
 .image-result-header button {
   flex: 0 0 auto;
 }
+.image-header > div { display: grid; gap: 12px; }
 
 .image-layout {
   display: grid;
@@ -23,15 +24,17 @@
 
 .image-drop {
   position: relative;
-  min-height: 128px;
+  min-height: 176px;
   display: grid;
   align-content: center;
   justify-items: center;
   gap: 6px;
   box-sizing: border-box;
   padding: 18px 12px;
-  border: 1px dashed currentColor;
+  border: 1px dashed #b6bfdd;
   border-radius: 12px;
+  background: #f6f7fd;
+  color: var(--muted);
   text-align: center;
   cursor: pointer;
 }
@@ -47,13 +50,17 @@
 
 .image-drop:focus-within,
 .image-drop.is-dragging {
-  outline: 2px solid currentColor;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
+.image-drop:hover, .image-drop.is-dragging { background: var(--soft); border-color: var(--accent); }
 
 .image-file-action {
-  text-decoration: underline;
-  text-underline-offset: 0.23em;
+  padding: 5px 16px;
+  border: 1px solid #cbd1e8;
+  border-radius: 8px;
+  color: var(--accent-strong);
+  background: var(--panel);
 }
 
 .image-preview {
@@ -67,13 +74,14 @@
   inline-size: 100%;
   max-block-size: min(62vh, 720px);
   object-fit: contain;
-  background: #eef0ec;
+  background: var(--paper);
 }
 
 .image-preview figcaption {
   padding: 8px 0 0;
   overflow-wrap: anywhere;
   font-size: 0.875rem;
+  color: var(--muted);
 }
 
 .image-input-panel .actions {
@@ -83,15 +91,12 @@
 .image-send-note {
   font-size: 0.875rem;
   margin: 12px 0 0;
+  color: var(--muted);
 }
 
 .image-input-panel .status:empty {
   margin: 0;
   min-height: 0;
-}
-
-.image-input-panel .status[data-state="error"] {
-  color: var(--danger, #ad2a27);
 }
 
 .image-result-header h2 {
@@ -104,7 +109,7 @@
 
 .image-result-pair {
   padding: 14px 0;
-  border-bottom: 1px solid rgba(100, 110, 105, 0.26);
+  border-bottom: 1px solid var(--line);
 }
 
 .image-result-pair:last-child {
@@ -115,7 +120,11 @@
 .image-result-pair h3 {
   margin: 0 0 4px;
   font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
 }
+.image-result-pair p:first-of-type { color: var(--muted); }
+.image-result-pair h3:last-of-type { color: var(--accent-strong); }
 
 .image-result-pair p {
   margin: 0;

@@ -3,6 +3,22 @@ import {floatingOrigins, getFloatingStatus} from './floating-access.js';
 import './local-translation.js';
 
 const form = document.querySelector('#settingsForm');
+const navigationLinks = [...document.querySelectorAll('.settings-nav a')];
+const navigationPanels = navigationLinks.map(link => document.querySelector(link.hash));
+
+function updateSectionNavigation() {
+  const atEnd = window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+  const current = atEnd ? navigationPanels.length - 1 :
+    Math.max(0, navigationPanels.findLastIndex(panel => panel.getBoundingClientRect().top <= 32));
+  navigationLinks.forEach((link, index) => {
+    if (index === current) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  });
+}
+
+window.addEventListener('scroll', updateSectionNavigation, {passive: true});
+new ResizeObserver(updateSectionNavigation).observe(document.querySelector('.options'));
+
 const fields = Object.fromEntries(['provider', 'target', 'baseUrl', 'apiKey', 'model', 'imageModel', 'jsonMode']
   .map(key => [key, document.querySelector(`#${key}`)]));
 fields.name = document.querySelector('#profileName');
