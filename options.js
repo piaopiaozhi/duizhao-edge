@@ -1,5 +1,6 @@
 import {apiEndpoint, formatLatency, modelPresets, presets, readProfileStore, readSettings, targets} from './settings.js';
 import {floatingOrigins, getFloatingStatus} from './floating-access.js';
+import './local-translation.js';
 
 const form = document.querySelector('#settingsForm');
 const fields = Object.fromEntries(['provider', 'target', 'baseUrl', 'apiKey', 'model', 'imageModel', 'jsonMode']
@@ -17,8 +18,24 @@ const deleteProfile = document.querySelector('#deleteProfile');
 const buttons = [...form.querySelectorAll('button[type="submit"]')];
 const floatingCheckbox = document.querySelector('#floatingEnabled');
 const floatingStatus = document.querySelector('#floating-status');
+const engineForm = document.querySelector('#textEngineForm');
+const textEngine = document.querySelector('#textEngine');
+const engineHelp = document.querySelector('#text-engine-help');
+const engineStatus = document.querySelector('#text-engine-status');
+const microsoftFields = document.querySelector('#microsoftFields');
+const microsoftKey = document.querySelector('#microsoftKey');
+const microsoftRegion = document.querySelector('#microsoftRegion');
+const [saveEngineButton, testEngineButton] = engineForm.querySelectorAll('button');
+const microsoftOrigin = 'https://api.cognitive.microsofttranslator.com/*';
+const engineDescriptions = {
+  ai: '普通翻译使用下方当前启用的大模型配置。',
+  microsoft: '普通翻译使用微软的文本翻译服务。用量计入你的 Azure Translator 资源。',
+  local: '普通翻译在支持的浏览器中本地完成。第一次使用时需要下载对应的语言包。',
+};
 const connectionFields = ['name', 'provider', 'baseUrl', 'apiKey'];
 let settingsBusy = false;
+let engineBusy = true;
+let engineState;
 let pendingProfileSync = false;
 let profileStore;
 let editingProfileId = '';
@@ -198,6 +215,92 @@ async function send(message) {
   if (!response?.ok) throw new Error(response?.error || '扩展后台未响应。');
   return response;
 }
+
+function showEngineStatus(text, state = '') {
+  engineStatus.textContent = text;
+  engineStatus.dataset.state = state;
+  engineStatus.hidden = !text;
+}
+
+function renderTextEngine() {
+  const engine = textEngine.value;
+  engineHelp.textContent = engineDescriptions[engine];
+  textEngine.disabled = saveEngineButton.disabled = testEngineButton.disabled = engineBusy;
+  testEngineButton.hidden = engine === 'ai';
+  microsoftFields.hidden = engine !== 'microsoft';
+  microsoftFields.disabled = engineBusy || microsoftFields.hidden;
+  microsoftKey.required = engine === 'microsoft' && !engineState?.microsoft?.hasKey;
+  microsoftKey.placeholder = engineState?.microsoft?.hasKey ? '已保存，留空使用现有密钥' : '粘贴 Key 1 或 Key 2';
+}
+
+async function loadTextEngine() {
+  engineState = await send({type: 'getTextEngineStatus'});
+  textEngine.value = Object.hasOwn(engineDescriptions, engineState.engine) ? engineState.engine : 'ai';
+  microsoftKey.value = '';
+  microsoftRegion.value = engineState.microsoft?.region || '';
+  renderTextEngine();
+}
+
+textEngine.addEventListener('change', () => {
+  showEngineStatus('');
+  renderTextEngine();
+});
+
+engineForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (engineBusy) return;
+  const engine = textEngine.value;
+  const wantsTest = event.submitter === testEngineButton;
+  const credentials = engine === 'microsoft' ? {key: microsoftKey.value.trim(), region: microsoftRegion.value.trim()} : undefined;
+  const browserTranslator = globalThis.duizhaoLocalTranslation;
+  const browserTarget = engineState?.target === 'zh-TW' ? 'zh-TW' : 'zh-CN';
+  let saved = false;
+  engineBusy = true;
+  renderTextEngine();
+  try {
+    if (engine === 'microsoft') {
+      showEngineStatus('正在保存…');
+      if (!await chrome.permissions.request({origins: [microsoftOrigin]})) {
+        throw new Error('尚未获得连接微软翻译的权限。');
+      }
+    }
+    if (engine === 'local') {
+      showEngineStatus('正在准备英文到中文的语言包…');
+      await browserTranslator.prepare('en', browserTarget, {monitor(monitor) {
+        monitor.addEventListener('downloadprogress', event => {
+          if (!Number.isFinite(event.loaded)) return;
+          const progress = event.total > 0 ? event.loaded / event.total : event.loaded;
+          showEngineStatus(`正在下载语言包 ${Math.min(100, Math.round(progress * 100))}%`);
+        });
+      }});
+    }
+    await send({type: 'saveTextEngine', engine, microsoft: credentials});
+    saved = true;
+    await loadTextEngine();
+    if (!wantsTest || engine === 'ai') {
+      showEngineStatus('普通翻译引擎已保存。', 'success');
+      return;
+    }
+    showEngineStatus('正在翻译一条测试文本…');
+    const started = performance.now();
+    const response = engine === 'local'
+      ? await browserTranslator.translate(['Good morning.'], {source: 'en', target: browserTarget})
+      : await send({type: 'testTextEngine'});
+    const translations = Array.isArray(response) ? response : response.translations;
+    const elapsed = response.latencyMs ?? performance.now() - started;
+    showEngineStatus(['翻译成功', formatLatency(elapsed), translations?.[0]].filter(Boolean).join(' · '), 'success');
+  } catch (error) {
+    showEngineStatus(saved ? `引擎已保存。测试失败。${error.message}` : error.message, 'error');
+  } finally {
+    engineBusy = false;
+    renderTextEngine();
+  }
+});
+
+void loadTextEngine().catch(error => showEngineStatus(error.message, 'error')).finally(() => {
+  engineBusy = false;
+  renderTextEngine();
+});
 
 for (const [code, label] of Object.entries(targets)) fields.target.append(new Option(label, code));
 

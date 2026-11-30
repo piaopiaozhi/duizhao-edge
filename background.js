@@ -1,6 +1,7 @@
 import {apiEndpoint, modelPresets, providerNames, readProfileStore, settingsForProfile, targets} from './settings.js';
 import {broadcastFramePageState, floatingOrigins, getFloatingStatus, runPageCommand, syncFloatingAccess} from './floating-access.js';
 import {readYouTubeCaptions} from './youtube-page.js';
+import {lookupMicrosoftWord, microsoftOrigin, translateMicrosoft} from './microsoft-engine.js';
 import './web-terms.js';
 
 const cache = new Map();
@@ -10,6 +11,7 @@ const storageReady = chrome.storage.local.setAccessLevel({accessLevel: 'TRUSTED_
 let availableRequests = 3;
 let settingsVersion = 0;
 let profileWrites = Promise.resolve();
+let engineWrites = Promise.resolve();
 const requestWaiters = [];
 const youtubeMessageTypes = ['getYouTubePreferences', 'setYouTubePreferences', 'readYouTubeTrack'];
 const subtitleRequests = new Map();
@@ -115,6 +117,58 @@ function publicProfile({id, name, provider, model, imageModel, jsonMode}) {
 
 function textProfileKey({profileId, model, revision}) {
   return JSON.stringify([profileId, model, revision || '']);
+}
+
+async function readTextEngine() {
+  const {textEngine} = await chrome.storage.local.get('textEngine');
+  return {
+    engine: ['microsoft', 'local'].includes(textEngine?.engine) ? textEngine.engine : 'ai',
+    microsoft: {key: typeof textEngine?.microsoft?.key === 'string' ? textEngine.microsoft.key : '',
+      region: typeof textEngine?.microsoft?.region === 'string' ? textEngine.microsoft.region : ''},
+    revision: typeof textEngine?.revision === 'string' ? textEngine.revision : '',
+  };
+}
+
+function publicTextEngine({engine, microsoft}) {
+  return {engine, microsoft: {hasKey: Boolean(microsoft.key), region: microsoft.region}};
+}
+
+function selectedTextProfileKey(settings, config) {
+  return config.engine === 'ai' ? textProfileKey(settings) : JSON.stringify([config.engine, config.revision]);
+}
+
+async function requireMicrosoft(config) {
+  if (!config.microsoft.key) throw new Error('请在设置中填写 Azure Translator 密钥。');
+  if (!(await chrome.permissions.contains({origins: [microsoftOrigin]}))) {
+    throw new Error('请在设置中授权连接微软翻译。');
+  }
+}
+
+function saveTextEngine(message) {
+  const next = engineWrites.catch(() => {}).then(async () => {
+    const current = await readTextEngine();
+    const {engine} = message;
+    if (!['ai', 'microsoft', 'local'].includes(engine)) throw new Error('请选择有效的普通翻译引擎。');
+    const microsoft = {...current.microsoft};
+    if (engine === 'microsoft' && message.microsoft !== undefined) {
+      const input = message.microsoft;
+      if (!input || typeof input.key !== 'string' || input.key.length > 256 || /[\r\n]/.test(input.key) ||
+          typeof input.region !== 'string' || !/^[a-z0-9]{0,32}$/i.test(input.region.trim())) {
+        throw new Error('请检查 Azure Translator 密钥和区域代码。');
+      }
+      microsoft.key = input.key.trim() || microsoft.key;
+      microsoft.region = input.region.trim().toLowerCase();
+    }
+    if (engine === 'microsoft') await requireMicrosoft({microsoft});
+    if (engine === current.engine && microsoft.key === current.microsoft.key && microsoft.region === current.microsoft.region) {
+      return publicTextEngine(current);
+    }
+    const config = {engine, microsoft, revision: crypto.randomUUID()};
+    await chrome.storage.local.set({textEngine: config});
+    return publicTextEngine(config);
+  });
+  engineWrites = next;
+  return next;
 }
 
 function profileText(value, limit, error) {
@@ -333,35 +387,24 @@ function restoreWebTerms(value, terms) {
   return valid && seen.size === terms.length ? restored : '';
 }
 
-async function isEnglishWebText(text) {
-  const {englishSegments, withoutTerms} = globalThis.duizhaoWebTerms;
-  if (!englishSegments(text).some(part => part.translate)) return false;
-  const sample = withoutTerms(text).trim().slice(0, 768);
-  if (sample.length < 26 || sample.split(/\s+/u).length < 4 || !chrome.i18n?.detectLanguage) return true;
-  try {
-    const result = await chrome.i18n.detectLanguage(sample);
-    const first = result?.languages?.[0];
-    return !result?.isReliable || first?.language === 'en' || first?.language === 'und' || (first?.percentage ?? 0) < 85;
-  } catch {
-    return true;
-  }
-}
-
-async function translate(settings, input, source, useCache = true, purpose, signal) {
+async function translate(settings, input, source, useCache = true, purpose, signal, config) {
   signal?.throwIfAborted();
   if (!Array.isArray(input) || input.length < 1 || input.length > 20 ||
       input.some(item => typeof item !== 'string' || !item.trim() || item.length > 6000) ||
       input.reduce((length, item) => length + item.length, 0) > 24000) {
     throw new Error('翻译请求超过批次限制，请减少本次发送的内容。');
   }
-  const endpoint = readEndpoint(settings);
+  const microsoft = config?.engine === 'microsoft';
+  if (microsoft) await requireMicrosoft(config);
+  const endpoint = microsoft ? undefined : readEndpoint(settings);
   const target = targets[settings.target] || targets['zh-CN'];
   const sourceLanguage = typeof source === 'string' && /^[a-z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,3}$/i.test(source)
     ? source : 'detect automatically';
   const version = settingsVersion;
   const webpage = purpose === 'webpage';
   const subtitles = purpose === 'subtitles';
-  const keyFor = text => JSON.stringify([version, endpoint.url, endpoint.model, settings.target, sourceLanguage, webpage, subtitles, text]);
+  const engineKey = microsoft ? ['microsoft', config.revision] : [endpoint.url, endpoint.model];
+  const keyFor = text => JSON.stringify([version, engineKey, settings.target, sourceLanguage, webpage, subtitles, text]);
   const translated = new Map();
   const pending = [];
   for (const original of new Set(input)) {
@@ -375,7 +418,7 @@ async function translate(settings, input, source, useCache = true, purpose, sign
     }
   }
   if (webpage && pending.length) {
-    const english = await Promise.all(pending.map(isEnglishWebText));
+    const english = await Promise.all(pending.map(globalThis.duizhaoWebTerms.isEnglishWebText));
     for (let index = pending.length - 1; index >= 0; index -= 1) {
       if (english[index]) continue;
       const [original] = pending.splice(index, 1);
@@ -414,8 +457,10 @@ async function translate(settings, input, source, useCache = true, purpose, sign
       batch.push(next);
       size += next.length;
     }
-    const results = await translateBatch(batch);
-    if (webpage) {
+    const results = microsoft ? await translateMicrosoft(batch, {...config.microsoft, source, target: settings.target, webpage, signal}) :
+      await translateBatch(batch);
+    signal?.throwIfAborted();
+    if (webpage && !microsoft) {
       const retry = batch.flatMap((original, index) => {
         const terms = globalThis.duizhaoWebTerms.spans(original);
         return retainsWebTerms(results[index], terms) ? [] : [{original, index, terms}];
@@ -619,7 +664,7 @@ async function translateImage(settings, dataUrl) {
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.settings) {
+  if (area === 'local' && (changes.settings || changes.textEngine)) {
     settingsVersion += 1;
     cache.clear();
   }
@@ -640,11 +685,12 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       result => respond({ok: true, ...result}), error => respond({ok: false, error: error.message}));
     return true;
   }
-  if (!['translate', 'getPageTarget', 'lookupWord', 'analyzeGrammar', 'getFloatingStatus',
+  if (!['translate', 'getPageTarget', 'lookupWord', 'lookupTextWord', 'analyzeGrammar', 'getFloatingStatus',
     'setPageTranslationMode', 'syncFramePageState', 'getFramePageState'].includes(type) && !isExtensionPage) return;
-  if (!['translate', 'translateImage', 'getStatus', 'getPageTarget', 'testApi', 'lookupWord',
+  if (!['translate', 'translateImage', 'getStatus', 'getPageTarget', 'testApi', 'lookupWord', 'lookupTextWord',
     'analyzeGrammar', 'getFloatingStatus', 'setPageTranslationMode', 'syncFloatingAccess', 'syncFramePageState', 'getFramePageState',
-    'setModelPreset', 'saveProfile', 'switchProfile', 'deleteProfile'].includes(type)) return;
+    'setModelPreset', 'saveProfile', 'switchProfile', 'deleteProfile',
+    'getTextEngineStatus', 'saveTextEngine', 'testTextEngine'].includes(type)) return;
 
   let subtitleKey;
   let subtitleSignal;
@@ -694,16 +740,38 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (type === 'switchProfile') return updateProfiles(store => switchProfile(store, message.id));
     if (type === 'deleteProfile') return updateProfiles(store => deleteProfile(store, message.id));
     if (type === 'setModelPreset') return updateProfiles(store => setModelPreset(store, message));
+    if (type === 'saveTextEngine') return saveTextEngine(message);
     const store = await readProfileStore();
     const measuredProfile = type === 'testApi' && message.profileId ? findProfile(store, message.profileId) : null;
     const settings = settingsForProfile(store, measuredProfile?.id);
-    if (type === 'getPageTarget') return {target: store.target, profileKey: textProfileKey(settings)};
+    const engine = ['getPageTarget', 'getStatus', 'getTextEngineStatus', 'testTextEngine', 'translate', 'lookupTextWord'].includes(type)
+      ? await readTextEngine() : undefined;
+    const profileKey = engine && selectedTextProfileKey(settings, engine);
+    if (type === 'getPageTarget') return {target: store.target, profileKey, engine: engine.engine};
+    if (type === 'getTextEngineStatus') return {...publicTextEngine(engine), target: store.target};
     if (Object.hasOwn(targets, message.target)) settings.target = message.target;
+    if (type === 'testTextEngine') {
+      if (engine.engine !== 'microsoft') throw new Error('请先保存微软翻译设置。');
+      const start = performance.now();
+      const result = await translate({...settings, target: 'zh-CN'}, ['Good morning.'], 'en', false, undefined, undefined, engine);
+      return {...result, latencyMs: Math.round(performance.now() - start)};
+    }
     if (type === 'translate') {
-      if (message.profileKey !== undefined && message.profileKey !== textProfileKey(settings)) {
+      if (message.profileKey !== undefined && message.profileKey !== profileKey) {
         throw new Error('模型配置已切换。请继续翻译，以使用新的配置。');
       }
-      return {...await translate(settings, message.texts, message.source, true, message.purpose, subtitleSignal), target: settings.target};
+      if (engine.engine === 'local') throw new Error('请从支持浏览器本地翻译的网页或扩展页面发起翻译。');
+      return {...await translate(settings, message.texts, message.source, true, message.purpose, subtitleSignal, engine), target: settings.target};
+    }
+    if (type === 'lookupTextWord') {
+      if (message.profileKey !== profileKey) throw new Error('翻译引擎或模型配置已切换，请重新划词。');
+      if (engine.engine === 'ai') return lookupWord(settings, message.word, message.context);
+      if (engine.engine === 'microsoft') {
+        await requireMicrosoft(engine);
+        const result = await lookupMicrosoftWord(message.word, {...engine.microsoft, target: settings.target});
+        if (result) return result;
+      }
+      return {fallback: true};
     }
     if (type === 'lookupWord') return lookupWord(settings, message.word, message.context);
     if (type === 'analyzeGrammar') return analyzeGrammar(settings, message.text);
@@ -720,9 +788,11 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     } catch {
       // Settings can be incomplete before the first use.
     }
+    const textConfigured = engine.engine === 'local' || (engine.engine === 'microsoft' ?
+      Boolean(engine.microsoft.key) && await chrome.permissions.contains({origins: [microsoftOrigin]}) : configured);
     const profiles = store.profiles.map(({id, name, provider, model}) => ({id, name, provider, model}));
     return {configured, provider: settings.provider, target: settings.target, model: settings.model,
-      imageModel: settings.imageModel, profileId: settings.profileId, profiles};
+      imageModel: settings.imageModel, profileId: settings.profileId, profiles, engine: engine.engine, profileKey, textConfigured};
   })().finally(() => {
     if (subtitleKey) subtitleRequests.delete(subtitleKey);
   }).then(result => respond({ok: true, ...result}), error => respond({ok: false, error: error.message}));

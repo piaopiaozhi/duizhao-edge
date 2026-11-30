@@ -42,13 +42,16 @@ function renderModelControls(response) {
     quickModel.prepend(new Option(response.model, response.model));
   }
   quickModel.value = response.model;
-  if (response.configured) {
+  const engineName = {microsoft: '微软翻译', local: '浏览器本地翻译'}[response.engine];
+  if (engineName) {
+    connection.textContent = response.textConfigured ? `${engineName} · ${targets[response.target] || response.target}` : `${engineName}未就绪`;
+  } else if (response.configured) {
     connection.textContent = `${response.model} · ${targets[response.target] || response.target}`;
   } else {
     connection.textContent = profiles.length ? '当前 API 配置不可用' : 'API 尚未配置';
   }
-  setupCopy.textContent = profiles.length ? '可切换其他配置，或到设置检查当前 API。' : '填写模型 API 配置后开始翻译。';
-  startSetup.textContent = profiles.length ? '管理 API 配置' : '配置 API';
+  setupCopy.textContent = '到设置选择免密钥的浏览器本地翻译、微软翻译，或配置已有的大模型 API。';
+  startSetup.textContent = '选择翻译引擎';
 }
 
 function setModelControlsBusy(busy) {
@@ -67,8 +70,8 @@ async function showConnection() {
     const response = await chrome.runtime.sendMessage({type: 'getStatus'});
     if (!response?.ok) throw new Error(response?.error || '扩展后台未响应。');
     renderModelControls(response);
-    setup.hidden = response.configured;
-    pageActions.hidden = !response.configured;
+    setup.hidden = response.textConfigured;
+    pageActions.hidden = !response.textConfigured;
     feedback.hidden = true;
     return response;
   } catch (error) {

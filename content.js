@@ -137,7 +137,7 @@
   }
 
   async function request(texts, source, target, purpose, profileKey) {
-    const response = await chrome.runtime.sendMessage({type: 'translate', texts, source, target, purpose, profileKey});
+    const response = await globalThis.duizhaoTextTranslation.translate({texts, source, target, purpose, profileKey});
     if (!response?.ok) throw new Error(response?.error || '翻译服务暂时不可用，请重试。');
     return response;
   }

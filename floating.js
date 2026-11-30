@@ -390,18 +390,25 @@
       panel.focus({preventScroll: true});
       try {
         if (text.length > 6000) throw new Error('单次最多支持 6,000 个字符，请缩小选区。');
-        const result = word
-          ? await chrome.runtime.sendMessage({type: 'lookupWord', word, context: wordContext(range)})
-          : await request(splitText(text));
+        let result;
+        if (word) {
+          const config = await globalThis.duizhaoTextTranslation.getConfig();
+          if (current !== run) return true;
+          if (config.engine !== 'local') {
+            result = await chrome.runtime.sendMessage({type: 'lookupTextWord', word, context: wordContext(range),
+              profileKey: config.profileKey});
+          }
+          if (!result || result.fallback) result = await request([word], undefined, undefined, undefined, config.profileKey);
+        } else result = await request(splitText(text));
         if (current !== run) return true;
         if (!result?.ok) throw new Error(result?.error || '翻译服务暂时不可用。');
-        if (word) {
+        if (word && Array.isArray(result.entries)) {
           details.replaceChildren();
           renderDictionary(result);
         } else {
           const translation = result.translations.join('\n');
           showTranslation(text, translation);
-          if (isComplexSentence(text)) addGrammarAction(text, current, translation, result.target);
+          if (!word && isComplexSentence(text)) addGrammarAction(text, current, translation, result.target);
         }
       } catch (error) {
         if (current !== run) return true;

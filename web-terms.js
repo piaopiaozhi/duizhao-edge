@@ -89,5 +89,18 @@
     return segments;
   }
 
-  globalThis.duizhaoWebTerms = {spans, englishSegments, withoutTerms};
+  async function isEnglishWebText(text) {
+    if (!englishSegments(text).some(part => part.translate)) return false;
+    const sample = withoutTerms(text).trim().slice(0, 768);
+    if (sample.length < 26 || sample.split(/\s+/u).length < 4 || !chrome.i18n?.detectLanguage) return true;
+    try {
+      const result = await chrome.i18n.detectLanguage(sample);
+      const first = result?.languages?.[0];
+      return !result?.isReliable || first?.language === 'en' || first?.language === 'und' || (first?.percentage ?? 0) < 85;
+    } catch {
+      return true;
+    }
+  }
+
+  globalThis.duizhaoWebTerms = {spans, englishSegments, withoutTerms, isEnglishWebText};
 })();

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>API 设置 · 对照译</title>
+  <title>翻译设置 · 对照译</title>
   <link rel="stylesheet" href="tool.css">
   <link rel="stylesheet" href="options.css">
   <script type="module" src="options.js"></script>
@@ -12,10 +12,35 @@
   <main class="tool-shell options">
     <header class="tool-header">
       <p class="eyebrow">对照译</p>
-      <h1>API 设置</h1>
-      <p>使用自己的模型账号。翻译内容直接发往你填写的 API 地址，费用由模型服务商结算。</p>
+      <h1>翻译设置</h1>
     </header>
-    <form class="tool-panel" id="settingsForm" autocomplete="off">
+    <form class="tool-panel engine-settings" id="textEngineForm" aria-labelledby="text-engine-heading" autocomplete="off">
+      <h2 id="text-engine-heading">普通翻译引擎</h2>
+      <label class="engine-choice">翻译服务
+        <select id="textEngine" aria-describedby="text-engine-help" disabled>
+          <option value="ai">当前大模型配置</option>
+          <option value="microsoft">微软翻译 · Azure F0</option>
+          <option value="local">浏览器本地翻译 · 免密钥</option>
+        </select>
+      </label>
+      <p id="text-engine-help" class="hint"></p>
+      <fieldset id="microsoftFields" class="fields engine-credentials" aria-label="微软翻译凭据" hidden disabled>
+        <label>Azure Translator 密钥
+          <input id="microsoftKey" type="password" maxlength="512" spellcheck="false" autocomplete="off" placeholder="粘贴 Key 1 或 Key 2">
+        </label>
+        <label>资源区域
+          <input id="microsoftRegion" maxlength="40" spellcheck="false" autocomplete="off" placeholder="例如 eastus，全局资源可留空" pattern="[A-Za-z0-9\x2D]+">
+        </label>
+        <p class="hint engine-terms">创建 Azure Translator 资源时可选 F0 免费层。<a href="https://learn.microsoft.com/en-us/azure/ai-services/translator/how-to/create-translator-resource" target="_blank" rel="noopener noreferrer">微软开通指南</a></p>
+      </fieldset>
+      <div class="actions">
+        <button class="primary" type="submit" disabled>保存并使用</button>
+        <button type="submit" value="test" hidden disabled>保存并测试</button>
+      </div>
+      <p id="text-engine-status" class="status" role="status" hidden></p>
+    </form>
+    <form class="tool-panel" id="settingsForm" aria-labelledby="model-settings-heading" autocomplete="off">
+      <h2 id="model-settings-heading">大模型配置</h2>
       <div class="profile-manager">
         <label>配置
           <select id="profileSelect"></select>

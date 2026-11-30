@@ -1,5 +1,6 @@
 export const floatingOrigins = ['https://*/*', 'http://*/*'];
-export const contentFiles = ['web-terms.js', 'page-text.js', 'page-control-label.js', 'grammar-view.js', 'floating.js', 'content.js'];
+export const contentFiles = ['web-terms.js', 'local-translation.js', 'text-translation-client.js',
+  'page-text.js', 'page-control-label.js', 'grammar-view.js', 'floating.js', 'content.js'];
 const registrationId = 'duizhao-floating';
 const frameOptions = {allFrames: true, matchOriginAsFallback: true};
 let pendingSync = Promise.resolve();

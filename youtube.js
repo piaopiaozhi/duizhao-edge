@@ -46,6 +46,7 @@
     for (const [id, batch] of session.requests) {
       if (keep(batch)) continue;
       session.requests.delete(id);
+      batch.controller.abort();
       chrome.runtime.sendMessage({type: 'cancelYouTubeTranslation', subtitleRequestId: id}).catch(() => {});
     }
   }
@@ -172,10 +173,11 @@
     const run = session.run;
     const subtitleRequestId = crypto.randomUUID();
     const texts = cues.map(cue => cue.text);
-    session.requests.set(subtitleRequestId, {texts, start: cues[0].start, end: cues.at(-1).end});
+    const controller = new AbortController();
+    session.requests.set(subtitleRequestId, {texts, start: cues[0].start, end: cues.at(-1).end, controller});
     const current = () => active(session, run) && session.requests.has(subtitleRequestId);
-    chrome.runtime.sendMessage({type: 'translate', purpose: 'subtitles', subtitleRequestId, texts,
-      source: session.language, target: session.target, profileKey: session.profileKey}).then(result => {
+    globalThis.duizhaoTextTranslation.translate({purpose: 'subtitles', subtitleRequestId, texts,
+      source: session.language, target: session.target, profileKey: session.profileKey}, controller.signal).then(result => {
       if (!current()) return;
       if (!result?.ok || !Array.isArray(result.translations) || result.translations.length !== texts.length) {
         throw new Error(result?.error || '翻译服务暂不可用。');
@@ -190,7 +192,7 @@
       if (!current()) return;
       session.failures += 1;
       session.resumeAfter = performance.now() + 1600;
-      session.blocked = session.failures >= 2 || /HTTP (?:400|401|402|403|404)\b|API 地址|模型配置已切换/u.test(error.message);
+      session.blocked = session.failures >= 2 || /HTTP (?:400|401|402|403|404)\b|API 地址|配置已切换/u.test(error.message);
       session.translationError = session.blocked ? `${error.message} 重新开启字幕可重试。` : `${error.message} 正在准备重试。`;
       showState(session);
     }).finally(() => {

@@ -1,4 +1,6 @@
 import { getDocument, GlobalWorkerOptions } from "./pdf-vendor/pdf.min.mjs";
+import "./local-translation.js";
+import "./text-translation-client.js";
 
 const asset = (path) => new URL(`./pdf-vendor/${path}`, import.meta.url).href;
 GlobalWorkerOptions.workerSrc = asset("pdf.worker.min.mjs");
@@ -240,9 +242,9 @@ function* makeBatches(page) {
 async function translatePage(page, run, translationNodes) {
   for (const batch of makeBatches(page)) {
     if (run.stopRequested || run.stale) return;
-    const response = await chrome.runtime.sendMessage({
-      type: "translate",
+    const response = await globalThis.duizhaoTextTranslation.translate({
       texts: batch.map(({ piece }) => piece.source),
+      profileKey: run.profileKey,
     });
     if (run.stale) return;
     if (!response?.ok) throw new Error(response?.error ?? "翻译服务没有响应。");
@@ -279,8 +281,9 @@ async function translateRange() {
   try {
     const settings = await chrome.runtime.sendMessage({ type: "getStatus" });
     if (run.stale) return;
-    if (!settings?.configured) throw new Error("请先在对照译设置中保存 API 配置。");
+    if (!settings?.textConfigured) throw new Error("请先在对照译设置中选择并保存普通翻译引擎。");
     run.target = settings.target ?? "zh-CN";
+    run.profileKey = settings.profileKey;
     clearResults();
 
     let noText = 0;

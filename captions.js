@@ -149,6 +149,7 @@ function initCaptions() {
   let stopRequested = false;
   let done = 0;
   let target;
+  let profileKey;
 
   function updateButtons() {
     const complete = Boolean(captions && done === captions.cues.length);
@@ -198,6 +199,7 @@ function initCaptions() {
     const file = fileInput.files[0];
     captions = null;
     target = undefined;
+    profileKey = undefined;
     page = 0;
     done = 0;
     updateButtons();
@@ -230,9 +232,9 @@ function initCaptions() {
     translating = true;
     updateButtons();
     try {
-      const { settings } = await chrome.storage.local.get("settings");
+      const settings = await globalThis.duizhaoTextTranslation.getConfig();
       const language = settings?.target ?? "zh-CN";
-      if (target !== undefined && language !== target) {
+      if (target !== undefined && (language !== target || settings.profileKey !== profileKey)) {
         for (const cue of captions.cues) {
           for (const part of cue.parts) part.translation = null;
         }
@@ -240,11 +242,12 @@ function initCaptions() {
         renderPreview();
       }
       target = language;
+      profileKey = settings.profileKey;
 
       for (const batch of pendingBatches(captions.cues)) {
         if (stopRequested) break;
         status.textContent = `正在翻译 ${done} / ${captions.cues.length} 条…`;
-        const response = await chrome.runtime.sendMessage({ type: "translate", texts: batch.map((part) => part.text), target });
+        const response = await globalThis.duizhaoTextTranslation.translate({ texts: batch.map((part) => part.text), target, profileKey });
         if (!response?.ok) throw new Error(response?.error || "翻译服务没有返回结果。");
         const translations = response.translations;
         if (!Array.isArray(translations) || translations.length !== batch.length

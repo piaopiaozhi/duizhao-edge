@@ -1,4 +1,10 @@
 .options { max-width: 730px; }
+.engine-settings { display: grid; gap: 10px; }
+.engine-settings > :is(h2, p) + *, .engine-settings .status { margin-top: 0; }
+.engine-choice { display: grid; gap: 5px; width: min(100%, 340px); font-weight: 650; }
+.engine-credentials { min-width: 0; margin: 2px 0; padding: 13px 0 0; border: 0; border-top: 1px solid var(--border); }
+.engine-terms { grid-column: 1 / -1; }
+.engine-settings .hint { font-size: .88rem; }
 .profile-manager { display: grid; gap: 8px; margin-bottom: 16px; padding-bottom: 15px; border-bottom: 1px solid var(--border); }
 .profile-manager label { display: grid; gap: 5px; font-weight: 650; }
 .profile-manager button { font-size: .88rem; }

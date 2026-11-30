@@ -1,0 +1,29 @@
+(() => {
+  if (globalThis.duizhaoTextTranslation) return;
+
+  async function getConfig() {
+    const config = await chrome.runtime.sendMessage({type: 'getPageTarget'});
+    if (!config?.ok) throw new Error(config?.error || '无法读取普通翻译设置。');
+    return config;
+  }
+
+  async function translate(message, signal) {
+    const config = await getConfig();
+    signal?.throwIfAborted();
+    if (message.profileKey !== undefined && config.profileKey !== message.profileKey) {
+      throw new Error('翻译引擎或模型配置已切换，请重新开始翻译。');
+    }
+    if (config.engine !== 'local') {
+      return chrome.runtime.sendMessage({...message, profileKey: config.profileKey, type: 'translate'});
+    }
+    const target = message.target || config.target || 'zh-CN';
+    const local = globalThis.duizhaoLocalTranslation;
+    if (!local) throw new Error('浏览器本地翻译未加载，请重新加载扩展和当前页面。');
+    const translations = await local.translate(message.texts,
+      {source: message.source, target, signal, preserveTerms: message.purpose === 'webpage'});
+    signal?.throwIfAborted();
+    return {ok: true, translations, target};
+  }
+
+  globalThis.duizhaoTextTranslation = {getConfig, translate};
+})();
