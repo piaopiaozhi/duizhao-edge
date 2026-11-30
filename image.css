@@ -1,0 +1,134 @@
+.image-header,
+.image-result-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.image-header button,
+.image-result-header button {
+  flex: 0 0 auto;
+}
+
+.image-layout {
+  display: grid;
+  gap: 20px;
+  align-items: start;
+}
+
+.image-layout.has-results {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.image-drop {
+  position: relative;
+  min-height: 128px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  padding: 18px 12px;
+  border: 1px dashed currentColor;
+  border-radius: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.image-drop input {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.image-drop:focus-within,
+.image-drop.is-dragging {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+.image-file-action {
+  text-decoration: underline;
+  text-underline-offset: 0.23em;
+}
+
+.image-preview {
+  margin: 16px 0;
+  overflow: hidden;
+  border-radius: 12px;
+}
+
+.image-preview img {
+  display: block;
+  inline-size: 100%;
+  max-block-size: min(62vh, 720px);
+  object-fit: contain;
+  background: #eef0ec;
+}
+
+.image-preview figcaption {
+  padding: 8px 0 0;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
+
+.image-input-panel .actions {
+  margin-top: 16px;
+}
+
+.image-send-note {
+  font-size: 0.875rem;
+  margin: 12px 0 0;
+}
+
+.image-input-panel .status:empty {
+  margin: 0;
+  min-height: 0;
+}
+
+.image-input-panel .status[data-state="error"] {
+  color: var(--danger, #ad2a27);
+}
+
+.image-result-header h2 {
+  margin: 0;
+}
+
+.image-result-list {
+  margin-top: 14px;
+}
+
+.image-result-pair {
+  padding: 14px 0;
+  border-bottom: 1px solid rgba(100, 110, 105, 0.26);
+}
+
+.image-result-pair:last-child {
+  padding-bottom: 0;
+  border: 0;
+}
+
+.image-result-pair h3 {
+  margin: 0 0 4px;
+  font-size: 0.78rem;
+}
+
+.image-result-pair p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.image-result-pair p + h3 {
+  margin-top: 10px;
+}
+
+@media (max-width: 720px) {
+  .image-layout.has-results {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

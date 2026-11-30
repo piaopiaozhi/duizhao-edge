@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>图片翻译 · 对照译</title>
+  <link rel="stylesheet" href="tool.css">
+  <link rel="stylesheet" href="image.css">
+  <script src="image.js" defer></script>
+</head>
+<body class="tool-page">
+  <main class="tool-shell">
+    <header class="tool-header image-header">
+      <div>
+        <p class="eyebrow">对照译</p>
+        <h1>图片翻译</h1>
+        <p>识别截图、照片或漫画里的文字，对照阅读原文和译文。</p>
+      </div>
+      <button type="button" id="open-settings">翻译设置</button>
+    </header>
+
+    <div class="image-layout" id="image-layout">
+      <section class="tool-panel image-input-panel" aria-label="图片选择和预览">
+        <label class="image-drop" id="drop-zone" for="image-file">
+          <input type="file" id="image-file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,.png,.jpg,.jpeg,.webp,.gif,.bmp,.avif" aria-labelledby="file-action" aria-describedby="image-formats">
+          <strong class="image-file-action" id="file-action">选择图片</strong>
+          <span>也可以拖放图片到这里</span>
+          <small id="image-formats">PNG、JPEG、WebP、GIF、BMP、AVIF · 最大 25 MB</small>
+        </label>
+
+        <figure class="image-preview" id="image-preview" hidden>
+          <img id="preview-image" alt="待翻译的图片">
+          <figcaption id="preview-caption"></figcaption>
+        </figure>
+
+        <div class="actions">
+          <button class="primary" type="button" id="translate-image" disabled>翻译图片</button>
+          <button type="button" id="clear-image" hidden>移除图片</button>
+        </div>
+        <p class="image-send-note">点击翻译后，图片会发送到你在设置中选择的服务。请使用支持看图的模型。</p>
+        <p class="status" id="image-status" role="status" aria-live="polite" aria-atomic="true"></p>
+      </section>
+
+      <section class="tool-panel results image-results" id="image-results" aria-labelledby="result-heading" hidden>
+        <header class="image-result-header">
+          <h2 id="result-heading">识别与翻译</h2>
+          <button type="button" id="copy-translations" hidden>复制译文</button>
+        </header>
+        <div class="image-result-list" id="result-list"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

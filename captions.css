@@ -1,0 +1,59 @@
+.caption-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  gap: .85rem 1.25rem;
+  margin-bottom: 1rem;
+}
+
+.caption-inputs label {
+  display: grid;
+  gap: .35rem;
+  min-width: 0;
+}
+
+.caption-inputs :is(input, select) {
+  max-width: 100%;
+}
+
+.caption-output-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+
+.caption-output-header h2 {
+  margin: 0;
+}
+
+.caption-preview {
+  list-style: none;
+  margin: 1rem 0;
+  padding: 0;
+}
+
+.caption-preview li {
+  padding: .8rem 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.caption-preview time {
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+  opacity: .72;
+}
+
+.caption-preview p {
+  margin: .2rem 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.caption-preview .caption-translation {
+  font-weight: 600;
+}
+
+#caption-pages[hidden] {
+  display: none;
+}

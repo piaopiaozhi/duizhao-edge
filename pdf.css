@@ -1,0 +1,155 @@
+.pdf-file {
+  display: grid;
+  gap: .55rem;
+  justify-items: start;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.pdf-file input {
+  max-width: 100%;
+}
+
+.pdf-document {
+  overflow-wrap: anywhere;
+  margin-block: .7rem 0;
+}
+
+.pdf-controls .status:not(:empty) {
+  margin-top: .8rem;
+}
+
+.pdf-controls .status:empty {
+  display: none;
+}
+
+.pdf-options, .pdf-export, .pdf-range {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.pdf-options {
+  margin-top: 1rem;
+}
+
+.pdf-range {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+
+.pdf-range legend {
+  margin-bottom: .35rem;
+}
+
+.pdf-range label, .pdf-view {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+}
+
+.pdf-range input {
+  width: 5.1rem;
+}
+
+.pdf-export {
+  justify-content: space-between;
+}
+
+.pdf-page-result {
+  min-width: 0;
+  margin-block: 1rem;
+}
+
+.pdf-page-result h2 {
+  margin-block: 0 .85rem;
+  font-size: 1rem;
+}
+
+.pdf-result-pair {
+  margin-block: 0 1.1rem;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+
+.pdf-result-pair p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.pdf-result-pair .pdf-translation {
+  margin-top: .35rem;
+  border-inline-start: .16rem solid var(--border, #b9cfc1);
+  padding-inline-start: .75rem;
+  color: var(--accent-strong, #144a37);
+}
+
+.pdf-results[data-view="original"] .pdf-translation,
+.pdf-results[data-view="translation"] .pdf-source {
+  display: none;
+}
+
+.pdf-results[data-view="translation"] .pdf-translation {
+  margin-top: 0;
+  border: 0;
+  padding-inline-start: 0;
+}
+
+.pdf-print-title {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 16mm;
+  }
+
+  .pdf-page {
+    min-height: 0;
+    color: #000;
+    background: #fff;
+  }
+
+  .pdf-page .tool-shell {
+    width: auto;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .pdf-page .tool-header, .pdf-controls, .pdf-export {
+    display: none;
+  }
+
+  .pdf-page .pdf-print-title {
+    display: block;
+    margin: 0 0 1rem;
+    overflow-wrap: anywhere;
+    font-size: 16pt;
+  }
+
+  .pdf-page-result {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+    color: #000;
+  }
+
+  .pdf-page-result h2 {
+    break-after: avoid;
+  }
+
+  .pdf-result-pair {
+    break-inside: avoid;
+  }
+
+  .pdf-result-pair .pdf-translation {
+    color: #000;
+    border-color: #aaa;
+  }
+}

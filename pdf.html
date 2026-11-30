@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PDF 翻译 · 对照译</title>
+  <link rel="stylesheet" href="tool.css">
+  <link rel="stylesheet" href="pdf.css">
+  <script type="module" src="pdf.js"></script>
+</head>
+<body class="tool-page pdf-page">
+  <main class="tool-shell">
+    <header class="tool-header">
+      <p class="eyebrow">对照译</p>
+      <h1>PDF 翻译</h1>
+      <p>选择可选中文字的 PDF，按页翻译。导出时会重新排版。</p>
+    </header>
+
+    <section class="tool-panel pdf-controls" aria-label="PDF 翻译设置">
+      <label class="pdf-file">选择 PDF <input id="pdf-file" type="file" accept="application/pdf,.pdf"></label>
+      <p id="pdf-document" class="pdf-document" hidden></p>
+
+      <div id="pdf-options" class="pdf-options" hidden>
+        <fieldset class="pdf-range">
+          <legend>页码范围</legend>
+          <label>起始页 <input id="pdf-start" type="number" min="1" step="1"></label>
+          <label>结束页 <input id="pdf-end" type="number" min="1" step="1"></label>
+        </fieldset>
+        <div class="actions">
+          <button id="pdf-translate" class="primary" type="button">翻译所选页</button>
+          <button id="pdf-stop" type="button" hidden>停止</button>
+        </div>
+      </div>
+
+      <p id="pdf-status" class="status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="pdf-export" class="tool-panel pdf-export" aria-label="阅读与导出" hidden>
+      <label class="pdf-view">显示
+        <select id="pdf-view">
+          <option value="both">原文与译文</option>
+          <option value="translation">仅译文</option>
+          <option value="original">仅原文</option>
+        </select>
+      </label>
+      <div class="actions">
+        <button id="pdf-text" type="button">下载文本</button>
+        <button id="pdf-print" type="button">打印或存为 PDF</button>
+      </div>
+    </section>
+
+    <h2 id="pdf-print-title" class="pdf-print-title"></h2>
+    <div id="pdf-results" class="results pdf-results" data-view="both" aria-label="翻译结果"></div>
+  </main>
+</body>
+</html>

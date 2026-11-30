@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>对照译</title>
+  <link rel="stylesheet" href="tool.css">
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <main class="popup">
+    <header class="popup-header">
+      <img src="icons/48.png" width="34" height="34" alt="">
+      <div><h1>对照译</h1><p id="connection" aria-live="polite">正在读取 API 配置…</p></div>
+      <button class="settings-link" id="settings" type="button">设置</button>
+    </header>
+    <div id="setup" class="setup" hidden>
+      <p>填写模型 API 配置后开始翻译。</p>
+      <button class="primary" id="startSetup" type="button">配置 API</button>
+    </div>
+    <section id="pageActions" aria-label="当前网页" class="page-actions">
+      <button type="button" class="primary" data-command="pageTranslate">翻译网页</button>
+      <div class="row">
+        <button type="button" data-command="pageSelection">翻译选中文字</button>
+        <button type="button" data-command="pageHide">隐藏网页译文</button>
+      </div>
+      <button type="button" data-command="floatingEnable">在本页显示悬浮工具</button>
+      <button type="button" data-command="videoToggle">开启或关闭在线视频双语字幕</button>
+    </section>
+    <nav class="tools" aria-label="文件翻译">
+      <button type="button" data-tool="pdf.html">PDF</button>
+      <button type="button" data-tool="captions.html">字幕文件</button>
+      <button type="button" data-tool="image.html">图片</button>
+    </nav>
+    <p id="feedback" class="status" role="status" hidden></p>
+  </main>
+</body>
+</html>

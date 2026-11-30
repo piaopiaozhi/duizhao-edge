@@ -1,0 +1,15 @@
+body { width: 328px; }
+.popup { padding: 15px; }
+.popup-header { display: flex; align-items: center; gap: 9px; margin-bottom: 13px; }
+.popup-header div { min-width: 0; flex: 1; }
+.popup-header h1 { font-size: 1.18rem; line-height: 1.2; letter-spacing: -.025em; }
+.popup-header p { font-size: .76rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-link { font-size: .81rem; border-radius: 7px; }
+.page-actions, .setup { display: grid; gap: 7px; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.page-actions button, .setup button { width: 100%; }
+.setup { background: var(--soft); padding: 10px; border-radius: 9px; margin-bottom: 9px; }
+.setup p { font-size: .82rem; }
+.tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.tools button { font-size: .88rem; }
+.status { font-size: .85rem; margin-top: 8px; }

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>API 设置 · 对照译</title>
+  <link rel="stylesheet" href="tool.css">
+  <link rel="stylesheet" href="options.css">
+  <script type="module" src="options.js"></script>
+</head>
+<body class="tool-page">
+  <main class="tool-shell options">
+    <header class="tool-header">
+      <p class="eyebrow">对照译</p>
+      <h1>API 设置</h1>
+      <p>使用自己的模型账号。翻译内容直接发往你填写的 API 地址，费用由模型服务商结算。</p>
+    </header>
+    <form class="tool-panel" id="settingsForm" autocomplete="off">
+      <div class="fields">
+        <label>服务商
+          <select id="provider">
+            <option value="openai">OpenAI</option>
+            <option value="deepseek">DeepSeek</option>
+            <option value="qwen">通义千问 · 阿里云百炼</option>
+            <option value="custom">自定义 · OpenAI 兼容</option>
+          </select>
+        </label>
+        <label>目标语言<select id="target"></select></label>
+        <label class="wide">API 地址
+          <input id="baseUrl" type="url" placeholder="https://api.example.com/v1" maxlength="500" required>
+          <small id="urlHelp">可填 Base URL，也可填完整的 /chat/completions 地址。</small>
+        </label>
+        <label class="wide">API 密钥
+          <input id="apiKey" type="password" maxlength="2048" spellcheck="false" autocomplete="off" placeholder="粘贴服务商签发的密钥">
+          <small>密钥保存在当前浏览器配置中。本机 API 可留空。</small>
+        </label>
+        <label>文本模型
+          <input id="model" type="text" maxlength="200" spellcheck="false" required>
+        </label>
+        <label>图片模型（可选）
+          <input id="imageModel" type="text" maxlength="200" spellcheck="false" placeholder="可接受图片输入的模型">
+        </label>
+      </div>
+      <label class="check"><input id="jsonMode" type="checkbox"> 文本请求使用 JSON 模式</label>
+      <div class="actions">
+        <button class="primary" type="submit">保存</button>
+        <button type="submit" value="test">保存并测试</button>
+      </div>
+      <p id="status" class="status" role="status"></p>
+    </form>
+    <section class="tool-panel floating-settings" aria-labelledby="floating-heading">
+      <h2 id="floating-heading">网页悬浮控件</h2>
+      <label class="check">
+        <input id="floatingEnabled" type="checkbox" aria-describedby="floating-help" disabled>
+        在网页上显示悬浮球和划词小点
+      </label>
+      <p id="floating-help" class="hint">开启后，Edge 会请求网页访问权限。点击悬浮球或划词小点时才会发送内容翻译。</p>
+      <p id="floating-status" class="status" role="status" hidden></p>
+    </section>
+  </main>
+</body>
+</html>
