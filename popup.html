@@ -12,25 +12,14 @@
   <main class="popup">
     <header class="popup-header">
       <img src="icons/48.png" width="34" height="34" alt="">
-      <div><h1>对照译</h1><p id="connection" aria-live="polite">正在读取翻译通道…</p></div>
+      <h1>对照译</h1>
       <button class="settings-link" id="settings" type="button">设置</button>
     </header>
-    <section id="modelControls" class="model-controls" aria-label="API 配置与测速" hidden>
-      <label id="quickProfileField" class="profile-action" hidden>
-        <span>API 配置</span>
-        <select id="quickProfile"></select>
-      </label>
-      <div id="modelActions" class="model-actions">
-        <select id="quickModel" aria-label="选择模型"></select>
-        <button id="measureModel" type="button">测速</button>
-      </div>
-      <p id="modelSpeed" class="status" role="status" hidden></p>
-    </section>
     <div id="setup" class="setup" hidden>
-      <p id="setupCopy">填写模型 API 配置后开始翻译。</p>
-      <button class="primary" id="startSetup" type="button">配置 API</button>
+      <p>到设置为各功能选择翻译通道。</p>
+      <button class="primary" id="startSetup" type="button">配置翻译通道</button>
     </div>
-    <section id="pageActions" aria-label="当前网页" class="page-actions">
+    <section id="pageActions" aria-label="当前网页" class="page-actions" hidden>
       <button type="button" class="primary" data-command="pageTranslate">翻译网页</button>
       <div class="row">
         <button type="button" data-command="pageSelection">翻译选中文字</button>
