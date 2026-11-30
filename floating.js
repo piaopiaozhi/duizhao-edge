@@ -138,7 +138,9 @@
   function create({togglePage, request, splitText}) {
     const host = createElement('div');
     host.dataset.duizhao = 'floating';
-    Object.assign(host.style, {position: 'fixed', inset: '0', zIndex: '2147483647', pointerEvents: 'none'});
+    // The fixed controls use the viewport. Keep their transparent container from covering embedded pages.
+    Object.assign(host.style, {position: 'fixed', top: '0', left: '0', width: '0', height: '0',
+      overflow: 'visible', zIndex: '2147483647', pointerEvents: 'none'});
     const root = host.attachShadow({mode: 'closed'});
     root.adoptedStyleSheets = [css];
 
@@ -410,7 +412,7 @@
       ball.setAttribute('aria-label', labels[state]);
       ball.textContent = state === 'translating' ? 'Ⅱ' : '译';
       progress.hidden = ball.hidden || state !== 'translating';
-      progress.textContent = total ? `已翻译 ${completed} / ${total} 段` : '正在读取正文…';
+      progress.textContent = total ? `已处理 ${completed} / ${total} 处文字` : '正在读取页面…';
     }
 
     ball.hidden = true;

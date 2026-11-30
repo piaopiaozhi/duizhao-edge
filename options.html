@@ -34,6 +34,10 @@
           <input id="apiKey" type="password" maxlength="2048" spellcheck="false" autocomplete="off" placeholder="粘贴服务商签发的密钥">
           <small>密钥保存在当前浏览器配置中。本机 API 可留空。</small>
         </label>
+        <label id="modelPresetField" class="wide" hidden>模型预设
+          <select id="modelPreset" aria-describedby="modelPresetHelp" disabled></select>
+          <small id="modelPresetHelp">选中即可切换已配置的模型，也可以手动填写模型名称。</small>
+        </label>
         <label>文本模型
           <input id="model" type="text" maxlength="200" spellcheck="false" required>
         </label>
@@ -44,7 +48,7 @@
       <label class="check"><input id="jsonMode" type="checkbox"> 文本请求使用 JSON 模式</label>
       <div class="actions">
         <button class="primary" type="submit">保存</button>
-        <button type="submit" value="test">保存并测试</button>
+        <button type="submit" value="test">保存并测速</button>
       </div>
       <p id="status" class="status" role="status"></p>
     </form>

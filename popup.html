@@ -19,6 +19,13 @@
       <p>填写模型 API 配置后开始翻译。</p>
       <button class="primary" id="startSetup" type="button">配置 API</button>
     </div>
+    <section id="modelControls" class="model-controls" aria-label="模型与测速" hidden>
+      <div class="model-actions">
+        <select id="quickModel" aria-label="选择模型"></select>
+        <button id="measureModel" type="button">测速</button>
+      </div>
+      <p id="modelSpeed" class="status" role="status" hidden></p>
+    </section>
     <section id="pageActions" aria-label="当前网页" class="page-actions">
       <button type="button" class="primary" data-command="pageTranslate">翻译网页</button>
       <div class="row">

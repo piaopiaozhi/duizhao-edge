@@ -1,12 +1,11 @@
 (() => {
-  if (globalThis.duizhaoPage) return;
+  if (globalThis.duizhaoPage || !globalThis.duizhaoPageText || !globalThis.duizhaoFloating) return;
   globalThis.duizhaoPage = true;
 
+  const topFrame = window.top === window;
+  const pageText = globalThis.duizhaoPageText;
   const translations = new Map();
-  const blockSelector = 'p, h1, h2, h3, h4, h5, h6, li, blockquote, figcaption, dt, dd, td, th, [role="paragraph"]';
-  const excluded = 'nav, footer, aside, menu, form, button, pre, script, style, noscript, svg, [role="navigation"], ' +
-    '[role="complementary"], [role="menu"], [role="dialog"], [aria-hidden="true"], [hidden], ' +
-    '[contenteditable]:not([contenteditable="false"]), [data-duizhao]';
+  const translatedText = new Map();
   const pageSheet = new CSSStyleSheet();
   pageSheet.replaceSync(`
     :host { all: initial; color: #153b32; font: 14px/1.5 system-ui, sans-serif; }
@@ -19,10 +18,14 @@
   `);
   const translationSheet = new CSSStyleSheet();
   translationSheet.replaceSync(`
-    :host { display: block; color: inherit; margin: .35em 0 .7em; }
-    :host([hidden]) { display: none; }
-    span { display: block; border-inline-start: .16em solid #45a68a; padding-inline-start: .65em;
-      font: 400 .94em/1.55 system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+    :host { display: inline; font: inherit; color: inherit; letter-spacing: inherit; word-spacing: inherit;
+      text-transform: inherit; unicode-bidi: isolate; }
+    :host([data-placement='inline']) { margin-inline-start: .4em; }
+    :host([data-placement='block']) { display: block; margin-block-start: .3em; }
+    :host([data-control]) { pointer-events: none; }
+    :host([hidden]) { display: none !important; }
+    span { font: inherit; color: inherit; white-space: inherit; overflow-wrap: anywhere; }
+    :host([data-placement='block']) span { white-space: pre-wrap; }
   `);
   const videoSheet = new CSSStyleSheet();
   videoSheet.replaceSync(`
@@ -34,10 +37,14 @@
 
   let pageRun = 0;
   let translatingPage = false;
+  let backgroundScan = false;
   let pageVisible = false;
   let pagePaused = false;
   let pageTarget;
-  let pageLocation;
+  let frameRevision = 0;
+  let scanTimer;
+  let scrollTimer;
+  let scanPending = false;
   let notice;
   let noticeTimer;
   let videoInterval;
@@ -48,7 +55,21 @@
   let captionBlocked = false;
   let captionTarget;
   const videoCache = new Map();
-  const floating = globalThis.duizhaoFloating.create({togglePage, request, splitText});
+  const floating = topFrame ? globalThis.duizhaoFloating.create({togglePage, request, splitText}) : null;
+  const presentationAttributes = new Set(['class', 'style', 'hidden', 'inert', 'open', 'placeholder', 'selected', 'value', 'label', 'type']);
+  const pageObserver = new MutationObserver(records => {
+    if (records.some(record => {
+      if (pageText.isOwn(record.target)) return false;
+      if (record.type === 'childList') return [...record.addedNodes, ...record.removedNodes].some(node => !pageText.isOwn(node));
+      if (record.type === 'attributes') {
+        const name = record.attributeName;
+        return presentationAttributes.has(name) || name.startsWith('aria-') || name.startsWith('data-');
+      }
+      return true;
+    })) {
+      queueScan();
+    }
+  });
   let floatingChanged = false;
 
   function createHost(tag, sheet) {
@@ -85,38 +106,6 @@
     if (autoClose) noticeTimer = setTimeout(() => notice?.host.remove(), 5800);
   }
 
-  function readText(element) {
-    const parts = [];
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, node => {
-      if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
-      if (node.matches(excluded)) return NodeFilter.FILTER_REJECT;
-      const style = getComputedStyle(node);
-      if (style.display === 'none' || style.visibility !== 'visible') return NodeFilter.FILTER_REJECT;
-      return node.tagName === 'BR' ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
-    });
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      parts.push(node.nodeType === Node.TEXT_NODE ? node.nodeValue : ' ');
-    }
-    return parts.join('').replace(/\s+/g, ' ').trim();
-  }
-
-  function getBlocks() {
-    const regions = Array.from(document.querySelectorAll('main, [role="main"], article'))
-      .filter(element => element.getClientRects().length && !element.closest(excluded));
-    const primary = regions.reduce((best, region) => {
-      const score = region.querySelectorAll(blockSelector).length;
-      return score > best.score ? {region, score} : best;
-    }, {region: document.body, score: 0}).region;
-    const candidates = primary.querySelectorAll(`${blockSelector}, div`);
-    return Array.from(candidates).filter(element => {
-      if (!element.getClientRects().length || getComputedStyle(element).visibility !== 'visible' || element.closest(excluded)) return false;
-      if (element.tagName !== 'DIV' || element.matches('[role="paragraph"]')) return !element.querySelector(blockSelector);
-      return !element.parentElement?.closest(blockSelector) && !element.querySelector(`${blockSelector}, div`) &&
-        Array.from(element.childNodes).some(node => node.nodeType === Node.TEXT_NODE && node.nodeValue.trim());
-    });
-  }
-
   function splitText(text, limit = 1350) {
     const slices = [];
     while (text.length > limit) {
@@ -130,106 +119,145 @@
     return slices;
   }
 
-  async function request(texts, source, target) {
-    const response = await chrome.runtime.sendMessage({type: 'translate', texts, source, target});
+  async function request(texts, source, target, purpose) {
+    const response = await chrome.runtime.sendMessage({type: 'translate', texts, source, target, purpose});
     if (!response?.ok) throw new Error(response?.error || '翻译服务暂时不可用，请重试。');
     return response;
   }
 
-  function appendTranslation(element, original, value, target) {
-    if (!element.isConnected || readText(element) !== original) return;
+  function appendTranslation(item, value) {
+    const {key, element, original, mode, after} = item;
+    if (!pageText.isCurrent(item)) return;
     let host;
     if (value.replace(/\s+/g, ' ').trim() !== original) {
       const view = createHost('span', translationSheet);
       host = view.host;
-      host.lang = target || '';
+      host.dataset.duizhao = 'translation';
+      host.dataset.placement = mode;
+      host.lang = pageTarget || '';
       host.dir = 'auto';
+      if (element.closest('a,button,summary,label,[role="button"],[role="link"],[role^="menuitem"],[role="tab"],[role="option"]')) {
+        host.setAttribute('data-control', '');
+      }
+      if (after === element) {
+        const style = getComputedStyle(element);
+        for (const property of ['font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'color']) {
+          host.style.setProperty(property, style.getPropertyValue(property));
+        }
+        if (element.matches(':placeholder-shown')) {
+          const placeholder = getComputedStyle(element, '::placeholder');
+          host.style.color = placeholder.color;
+          host.style.opacity = placeholder.opacity;
+        }
+      }
       const text = document.createElement('span');
       text.textContent = value;
       view.root.append(text);
-      if (/^(LI|TD|TH|DT|DD)$/.test(element.tagName)) element.append(host);
-      else element.after(host);
+      if (after) after.after(host);
+      else element.append(host);
     }
-    translations.set(element, {original, host});
+    translations.set(key, {original, mode, after, host});
   }
 
-  function hidePage() {
+  function publishFrameState(state) {
+    if (!topFrame) return;
+    chrome.runtime.sendMessage({type: 'syncFramePageState', state, target: pageTarget, revision: ++frameRevision}).catch(() => {});
+  }
+
+  function stopPage(state, announce = true) {
     pageRun += 1;
     translatingPage = false;
-    pageVisible = false;
-    pagePaused = false;
-    translations.forEach(({host}) => { if (host) host.hidden = true; });
-    floating.updatePage('ready');
-    showNotice('对照译', '网页译文已隐藏。', true);
+    pageVisible = state === 'paused';
+    pagePaused = pageVisible;
+    pageObserver.disconnect();
+    clearTimeout(scanTimer);
+    clearTimeout(scrollTimer);
+    scanTimer = undefined;
+    scanPending = false;
+    if (!pageVisible) translations.forEach(({host}) => { if (host) host.hidden = true; });
+    floating?.updatePage(pagePaused ? 'paused' : 'ready');
+    if (topFrame && announce) {
+      publishFrameState(state);
+      showNotice('对照译', pagePaused ? '已暂停。再次点击悬浮球继续翻译。' : '网页译文已隐藏。', true);
+    }
   }
 
-  function currentPageLocation() {
-    return location.pathname + location.search + (location.hash.startsWith('#/') ? location.hash : '');
+  function queueScan() {
+    if (!pageVisible || pagePaused || scanTimer !== undefined) return;
+    scanTimer = setTimeout(() => {
+      scanTimer = undefined;
+      if (translatingPage) scanPending = true;
+      else void translatePage({automatic: true, target: pageTarget});
+    }, 260);
   }
 
   function togglePage() {
-    if (pageLocation && pageLocation !== currentPageLocation()) {
-      pageRun += 1;
-      translatingPage = pageVisible = pagePaused = false;
-      translations.forEach(({host}) => host?.remove());
-      translations.clear();
-    }
-    if (translatingPage) {
-      pageRun += 1;
-      translatingPage = false;
-      pagePaused = true;
-      floating.updatePage('paused');
-      showNotice('对照译', '已暂停。再次点击悬浮球继续翻译。', true);
-    } else if (pageVisible && !pagePaused) hidePage();
+    if (translatingPage && !backgroundScan) stopPage('paused');
+    else if (pageVisible && !pagePaused) stopPage('hidden');
     else void translatePage();
   }
 
-  async function translatePage() {
+  async function translatePage({automatic = false, target} = {}) {
     if (translatingPage) return;
     const run = ++pageRun;
-    pageLocation = currentPageLocation();
     pageVisible = true;
     pagePaused = false;
     translatingPage = true;
-    floating.updatePage('translating');
+    backgroundScan = automatic;
+    if (!automatic) floating?.updatePage('translating');
     try {
-      const settings = await chrome.runtime.sendMessage({type: 'getPageTarget'});
+      const requestedTarget = target || (await chrome.runtime.sendMessage({type: 'getPageTarget'}))?.target;
       if (run !== pageRun) return;
-      if (pageTarget !== settings?.target) {
+      if (pageTarget !== requestedTarget) {
         translations.forEach(({host}) => host?.remove());
         translations.clear();
-        pageTarget = settings?.target;
+        translatedText.clear();
+        pageTarget = requestedTarget;
       }
-      for (const [element, {original, host}] of translations) {
-        if (!element.isConnected || readText(element) !== original || (host && !host.isConnected)) {
+      if (!automatic) publishFrameState('active');
+      const {items, roots} = pageText.collect();
+      pageObserver.disconnect();
+      for (const root of roots) {
+        pageObserver.observe(root, {subtree: true, childList: true, characterData: true, attributes: true});
+      }
+      const byKey = new Map(items.map(item => [item.key, item]));
+      for (const [key, {original, mode, after, host}] of translations) {
+        const item = byKey.get(key);
+        const container = item?.after ? item.after.parentNode : item?.element;
+        if (!item || item.original !== original || item.mode !== mode || item.after !== after || (host && host.parentNode !== container)) {
           host?.remove();
-          translations.delete(element);
+          translations.delete(key);
         } else if (host) host.hidden = false;
       }
-      const available = getBlocks().filter(element => !translations.has(element));
       const visible = [];
       const elsewhere = [];
-      for (const element of available) {
-        const original = readText(element);
-        if (!/\p{L}/u.test(original)) continue;
-        const {top, bottom} = element.getBoundingClientRect();
-        (bottom > 0 && top < innerHeight ? visible : elsewhere).push({element, original});
+      for (const item of items) {
+        if (translations.has(item.key)) continue;
+        if (translatedText.has(item.original)) {
+          appendTranslation(item, translatedText.get(item.original));
+          continue;
+        }
+        const {top, bottom, left, right} = item.element.getBoundingClientRect();
+        (bottom > 0 && top < innerHeight && right > 0 && left < innerWidth ? visible : elsewhere).push(item);
       }
-      const blocks = visible.concat(elsewhere);
-      if (!blocks.length) {
-        pageVisible = translations.size > 0;
-        showNotice('对照译', translations.size ? '当前正文译文已全部显示。' : '没有检测到可翻译的正文。可尝试选中一段文字后翻译。', true);
+      const groups = new Map();
+      for (const item of visible.concat(elsewhere)) {
+        if (!groups.has(item.original)) groups.set(item.original, {items: [], parts: splitText(item.original), values: []});
+        groups.get(item.original).items.push(item);
+      }
+      const total = visible.length + elsewhere.length;
+      if (!total) {
+        if (topFrame && !automatic) {
+          showNotice('对照译', translations.size ? '已显示当前页面译文。' : '暂未找到可翻译的文字。', true);
+        }
         return;
       }
-      const queue = blocks.flatMap((block, index) => {
-        block.parts = splitText(block.original);
-        block.translated = [];
-        return block.parts.map(text => ({index, text}));
-      });
+      const queue = Array.from(groups.values()).flatMap(group => group.parts.map(text => ({group, text})));
       let complete = 0;
       const progress = () => {
-        floating.updatePage('translating', complete, blocks.length);
-        if (!floating.enabled) showNotice('正在翻译网页', `已完成 ${complete} / ${blocks.length} 段`);
+        if (!topFrame || automatic) return;
+        floating.updatePage('translating', complete, total);
+        if (!floating.enabled) showNotice('正在翻译网页', `已处理 ${complete} / ${total} 处文字`);
       };
       progress();
       for (let offset = 0; offset < queue.length;) {
@@ -241,30 +269,39 @@
           size += next.text.length;
           chunk.push(next);
         }
-        const response = await request(chunk.map(item => item.text), undefined, pageTarget);
+        const response = await request(chunk.map(item => item.text), undefined, pageTarget, 'webpage');
         if (run !== pageRun) return;
-        chunk.forEach(({index}, part) => {
-          const block = blocks[index];
-          block.translated.push(response.translations[part]);
-          if (block.translated.length === block.parts.length) {
-            appendTranslation(block.element, block.original, block.translated.join(' '), response.target);
-            complete += 1;
+        chunk.forEach(({group}, part) => {
+          group.values.push(response.translations[part]);
+          if (group.values.length === group.parts.length) {
+            const value = group.values.join(' ');
+            translatedText.set(group.items[0].original, value);
+            if (translatedText.size > 800) translatedText.delete(translatedText.keys().next().value);
+            group.items.forEach(item => appendTranslation(item, value));
+            complete += group.items.length;
           }
         });
         progress();
         await new Promise(resolve => setTimeout(resolve, 25));
         if (run !== pageRun) return;
       }
-      showNotice('对照译', `已处理 ${complete} 段。`, true);
+      if (topFrame && !automatic) showNotice('对照译', `已处理 ${complete} 处文字。`, true);
     } catch (error) {
       if (run === pageRun) {
-        pagePaused = true;
-        showNotice('网页翻译中断', error.message);
+        stopPage('paused', false);
+        if (topFrame) {
+          publishFrameState('paused');
+          showNotice('网页翻译中断', error.message);
+        }
       }
     } finally {
       if (run === pageRun) {
         translatingPage = false;
-        floating.updatePage(pagePaused ? 'paused' : pageVisible ? 'shown' : 'ready');
+        floating?.updatePage(pagePaused ? 'paused' : pageVisible ? 'shown' : 'ready');
+        if (scanPending) {
+          scanPending = false;
+          queueScan();
+        }
       }
     }
   }
@@ -363,23 +400,89 @@
     showNotice('视频字幕翻译已开启', '请在播放器中打开原有字幕。', true);
   }
 
-  chrome.runtime.onMessage.addListener(({type}, sender, respond) => {
+  let embeddedState;
+  let embeddedVisible = false;
+
+  function receiveEmbeddedState({state, target, revision}) {
+    if (!Number.isSafeInteger(revision) || revision < (embeddedState?.revision ?? -1)) return;
+    embeddedState = {state, target, revision};
+    applyEmbeddedState();
+  }
+
+  function applyEmbeddedState() {
+    if (!embeddedState) return;
+    const {state, target} = embeddedState;
+    if (state !== 'active') {
+      stopPage(state === 'paused' ? 'paused' : 'hidden', false);
+      return;
+    }
+    if (!embeddedVisible || (pageVisible && !pagePaused && (!target || target === pageTarget))) return;
+    if (translatingPage) stopPage('hidden', false);
+    void translatePage({target});
+  }
+
+  for (const event of ['input', 'change', 'focusin']) {
+    document.addEventListener(event, change => { if (!pageText.isOwn(change.target)) queueScan(); }, true);
+  }
+  document.addEventListener('pointerover', event => {
+    if (!pageVisible || pagePaused || pageText.isOwn(event.target)) return;
+    if (event.target.closest?.('a, button, summary, [aria-haspopup], [role="menuitem"]')) queueScan();
+  }, true);
+  window.addEventListener('resize', queueScan, {passive: true});
+  window.addEventListener('scroll', event => {
+    if (!pageVisible || pagePaused || pageText.isOwn(event.target)) return;
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(queueScan, 230);
+  }, {capture: true, passive: true});
+
+  chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.id !== chrome.runtime.id) return;
+    const {type} = message;
+    if (!topFrame) {
+      if (type !== 'applyFramePageState') return;
+      receiveEmbeddedState(message);
+      respond({ok: true});
+      return;
+    }
+    if (type === 'readFramePageState') {
+      respond({state: pagePaused ? 'paused' : pageVisible ? 'active' : 'hidden', target: pageTarget, revision: frameRevision});
+      return;
+    }
     if (type === 'pageTranslate') void translatePage();
-    else if (type === 'pageHide') hidePage();
+    else if (type === 'pageHide') stopPage('hidden');
     else if (type === 'pageToggle') togglePage();
     else if (type === 'pageSelection') void translateSelection();
     else if (type === 'videoToggle') void toggleVideo();
     else if (type === 'floatingEnable' || type === 'floatingDisable') {
       floatingChanged = true;
-      if (type === 'floatingEnable') floating.enable();
-      else floating.disable();
+      if (type === 'floatingEnable') {
+        floating.enable();
+        if (pageVisible && !pagePaused) publishFrameState('active');
+      }
+      else {
+        floating.disable();
+        publishFrameState('hidden');
+      }
     }
     else return;
     respond({ok: true});
   });
 
-  chrome.runtime.sendMessage({type: 'getFloatingStatus'}).then(response => {
-    if (!floatingChanged && response?.ok && response.enabled) floating.enable();
-  }).catch(() => {});
+  if (topFrame) {
+    chrome.runtime.sendMessage({type: 'getFloatingStatus'}).then(response => {
+      if (!floatingChanged && response?.ok && response.enabled) floating.enable();
+    }).catch(() => {});
+  } else {
+    const trackVisibility = 'isVisible' in IntersectionObserverEntry.prototype;
+    const observer = new IntersectionObserver(([entry]) => {
+      embeddedVisible = entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0 &&
+        (!trackVisibility || entry.isVisible);
+      if (embeddedVisible) applyEmbeddedState();
+      else if (pageVisible && !pagePaused) stopPage('paused', false);
+    }, trackVisibility ? {trackVisibility: true, delay: 100} : undefined);
+    observer.observe(document.documentElement);
+    chrome.runtime.sendMessage({type: 'getFramePageState'}).then(response => {
+      if (response?.ok) receiveEmbeddedState(response);
+    }).catch(() => {});
+  }
 })();

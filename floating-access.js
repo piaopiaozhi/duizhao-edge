@@ -1,7 +1,33 @@
 export const floatingOrigins = ['https://*/*', 'http://*/*'];
+export const contentFiles = ['page-text.js', 'floating.js', 'content.js'];
 const registrationId = 'duizhao-floating';
-const contentFiles = ['floating.js', 'content.js'];
+const frameOptions = {allFrames: true, matchOriginAsFallback: true};
 let pendingSync = Promise.resolve();
+
+async function injectPageScripts(tabId, includeFrames) {
+  if (includeFrames) {
+    try {
+      await chrome.scripting.executeScript({target: {tabId, allFrames: true}, files: contentFiles});
+      return;
+    } catch {
+      // A blocked embedded page should still let the main page translate.
+    }
+  }
+  await chrome.scripting.executeScript({target: {tabId}, files: contentFiles});
+}
+
+export async function runPageCommand(tabId, type) {
+  await injectPageScripts(tabId, (await getFloatingStatus()).enabled);
+  return chrome.tabs.sendMessage(tabId, {type}, {frameId: 0});
+}
+
+export async function broadcastFramePageState(tabId, state, target, revision) {
+  try {
+    await chrome.tabs.sendMessage(tabId, {type: 'applyFramePageState', state, target, revision});
+  } catch {
+    // A tab can have no reachable embedded documents, or close during dispatch.
+  }
+}
 
 export async function getFloatingStatus() {
   const {floatingEnabled} = await chrome.storage.local.get('floatingEnabled');
@@ -12,10 +38,8 @@ export async function getFloatingStatus() {
 async function notifyTabs(enabled) {
   const tabs = await chrome.tabs.query(enabled ? {url: floatingOrigins} : {});
   await Promise.allSettled(tabs.filter(tab => tab.id != null).map(async ({id}) => {
-    if (enabled) {
-      await chrome.scripting.executeScript({target: {tabId: id}, files: contentFiles});
-    }
-    await chrome.tabs.sendMessage(id, {type: enabled ? 'floatingEnable' : 'floatingDisable'});
+    if (enabled) await injectPageScripts(id, true);
+    await chrome.tabs.sendMessage(id, {type: enabled ? 'floatingEnable' : 'floatingDisable'}, {frameId: 0});
   }));
 }
 
@@ -29,11 +53,16 @@ export function syncFloatingAccess({applyToOpenTabs = false} = {}) {
         id: registrationId,
         matches: floatingOrigins,
         js: contentFiles,
+        ...frameOptions,
         runAt: 'document_idle',
         persistAcrossSessions: true,
       }]);
-    } else if (!enabled && registration) {
-      await chrome.scripting.unregisterContentScripts({ids});
+    } else if (registration) {
+      if (!enabled) await chrome.scripting.unregisterContentScripts({ids});
+      else if (registration.js?.join('\n') !== contentFiles.join('\n') ||
+          !registration.allFrames || !registration.matchOriginAsFallback) {
+        await chrome.scripting.updateContentScripts([{id: registrationId, js: contentFiles, ...frameOptions}]);
+      }
     }
     if (applyToOpenTabs) await notifyTabs(enabled);
     return {enabled};

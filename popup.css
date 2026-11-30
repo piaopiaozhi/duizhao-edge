@@ -10,6 +10,11 @@ body { width: 328px; }
 .page-actions button, .setup button { width: 100%; }
 .setup { background: var(--soft); padding: 10px; border-radius: 9px; margin-bottom: 9px; }
 .setup p { font-size: .82rem; }
+.model-controls { margin-bottom: 10px; }
+.model-actions { display: flex; align-items: stretch; gap: 6px; font-size: .83rem; }
+.model-actions select { flex: 1; min-width: 0; }
+.model-actions button { flex: none; }
+.model-controls .status { margin-top: 4px; }
 .tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
 .tools button { font-size: .88rem; }
 .status { font-size: .85rem; margin-top: 8px; }
