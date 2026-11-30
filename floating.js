@@ -112,6 +112,7 @@
 
     let selection;
     let activeSelection;
+    let pressedSelection;
     let run = 0;
     let listening;
     let selectionFrame;
@@ -138,8 +139,12 @@
       const clamp = (value, min, max) => Math.min(Math.max(value, min), Math.max(min, max));
       if (!activeSelection) {
         dot.hidden = false;
-        dot.style.left = `${clamp(rect.right + 7, 5, innerWidth - 31)}px`;
-        dot.style.top = `${clamp(rect.bottom - 16, 5, innerHeight - 31)}px`;
+        const {offsetWidth: width, offsetHeight: height} = dot;
+        // Keep the trigger clear of the browser's mini menu beside the selection endpoint.
+        const below = rect.bottom + 8;
+        const top = below + height <= innerHeight - 5 ? below : rect.top - height - 8;
+        dot.style.left = `${clamp(rect.right - width - 10, 5, innerWidth - width - 5)}px`;
+        dot.style.top = `${clamp(top, 5, innerHeight - height - 5)}px`;
         return;
       }
       const width = panel.offsetWidth;
@@ -152,8 +157,10 @@
 
     function refreshSelection() {
       selectionFrame = undefined;
-      if (activeSelection || draggingSelection) return;
-      selection = captureSelection();
+      if (activeSelection || draggingSelection || pressedSelection) return;
+      const picked = captureSelection();
+      if (!picked && root.activeElement === dot && selection) return;
+      selection = picked;
       place();
     }
 
@@ -234,12 +241,17 @@
       document.addEventListener('selectionchange', scheduleSelection, opts);
       document.addEventListener('pointerdown', event => {
         if (event.composedPath().includes(host)) return;
+        pressedSelection = undefined;
         draggingSelection = event.isPrimary && event.button === 0;
         if (activeSelection) closePanel();
         dot.hidden = true;
       }, {...opts, capture: true});
       for (const event of ['pointerup', 'pointercancel']) {
-        window.addEventListener(event, () => { draggingSelection = false; scheduleSelection(); }, opts);
+        window.addEventListener(event, pointer => {
+          draggingSelection = false;
+          if (pointer.type === 'pointercancel' || pointer.target !== host) pressedSelection = undefined;
+          scheduleSelection();
+        }, opts);
       }
       window.addEventListener('scroll', place, {...opts, capture: true, passive: true});
       window.addEventListener('resize', place, opts);
@@ -252,6 +264,7 @@
       listening = undefined;
       draggingSelection = false;
       selection = undefined;
+      pressedSelection = undefined;
       closePanel();
       dot.hidden = ball.hidden = progress.hidden = true;
       host.remove();
@@ -270,8 +283,22 @@
     ball.hidden = true;
     updatePage('ready');
     ball.addEventListener('click', togglePage);
-    dot.addEventListener('pointerdown', event => event.preventDefault());
-    dot.addEventListener('click', () => void openSelection(selection));
+    dot.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      pressedSelection = selection;
+      event.preventDefault();
+    });
+    dot.addEventListener('pointerleave', () => {
+      if (!pressedSelection) return;
+      pressedSelection = undefined;
+      scheduleSelection();
+    });
+    dot.addEventListener('blur', scheduleSelection);
+    dot.addEventListener('click', event => {
+      const picked = event.detail === 0 ? selection : pressedSelection || selection;
+      pressedSelection = undefined;
+      if (picked) void openSelection(picked);
+    });
     close.addEventListener('click', () => closePanel(true));
     panel.addEventListener('keydown', event => { if (event.key === 'Escape') closePanel(true); });
     return {enable, disable, openSelection, updatePage, get enabled() { return Boolean(listening); }};
