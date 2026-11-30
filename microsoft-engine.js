@@ -1,4 +1,5 @@
 import './web-terms.js';
+import {retryAfterMs} from './webpage-recovery.js';
 
 const baseUrl = 'https://api.cognitive.microsofttranslator.com';
 export const microsoftOrigin = 'https://api.cognitive.microsofttranslator.com/*';
@@ -61,7 +62,8 @@ function retainsTerms(value, terms) {
   });
 }
 
-function microsoftError(status) {
+function microsoftError(response) {
+  const {status} = response;
   const hints = {
     400: '请检查翻译语言和请求格式。',
     401: '请检查 Azure 密钥和资源区域。',
@@ -70,7 +72,8 @@ function microsoftError(status) {
     413: '请减少本次翻译的文字。',
     429: '请求过快或额度用完，请稍后重试，或在 Azure 检查用量。',
   };
-  return Object.assign(new Error(`微软翻译返回 HTTP ${status}。${hints[status] || '请稍后重试。'}`), {status});
+  return Object.assign(new Error(`微软翻译返回 HTTP ${status}。${hints[status] || '请稍后重试。'}`),
+    {status, retryAfterMs: retryAfterMs(response)});
 }
 
 function requestConfig(path, {key, region}, source, target) {
@@ -97,7 +100,7 @@ async function requestMicrosoft(url, headers, input, signal) {
       method: 'POST', headers, body: JSON.stringify(input), credentials: 'omit', redirect: 'error',
       cache: 'no-store', signal: requestSignal,
     });
-    if (!response.ok) throw microsoftError(response.status);
+    if (!response.ok) throw microsoftError(response);
     data = await response.json();
   } catch (error) {
     signal?.throwIfAborted();

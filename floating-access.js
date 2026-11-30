@@ -22,9 +22,9 @@ export async function runPageCommand(tabId, type) {
   return chrome.tabs.sendMessage(tabId, {type}, {frameId: 0});
 }
 
-export async function broadcastFramePageState(tabId, state, target, revision, profileKey, mode) {
+export async function broadcastFramePageState(tabId, state, target, revision, profileKey, mode, retry) {
   try {
-    await chrome.tabs.sendMessage(tabId, {type: 'applyFramePageState', state, target, revision, profileKey, mode});
+    await chrome.tabs.sendMessage(tabId, {type: 'applyFramePageState', state, target, revision, profileKey, mode, retry});
   } catch {
     // A tab can have no reachable embedded documents, or close during dispatch.
   }

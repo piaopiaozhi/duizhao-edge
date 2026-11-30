@@ -8,7 +8,10 @@
   const {englishSegments} = globalThis.duizhaoWebTerms;
   const translations = new Map();
   const translatedText = new Map();
-  const loaders = new Set();
+  const failedText = new Set();
+  const loaders = new Map();
+  const webpageRequests = new Set();
+  const webpageConcurrency = 4;
   const replacements = new WeakMap();
   const localWrites = new WeakMap();
   const pageSheet = new CSSStyleSheet();
@@ -46,6 +49,7 @@
   `);
 
   let pageRun = 0;
+  let pageController;
   let translatingPage = false;
   let backgroundScan = false;
   let pageVisible = false;
@@ -59,6 +63,7 @@
   let scanTimer;
   let scrollTimer;
   let scanPending = false;
+  let embeddedRetryPending = false;
   let notice;
   let noticeTimer;
   let videoInterval;
@@ -98,10 +103,11 @@
     return {host, root};
   }
 
-  function showNotice(title, text, autoClose = false) {
+  function showNotice(title, text, autoClose = false, retry = false) {
     clearTimeout(noticeTimer);
     if (!notice?.host.isConnected) {
       const {host, root} = createHost('div', pageSheet);
+      host.dataset.duizhao = 'page-notice';
       Object.assign(host.style, {position: 'fixed', right: '16px', bottom: '16px', zIndex: '2147483647',
         width: 'min(350px, calc(100vw - 32px))'});
       const section = document.createElement('section');
@@ -113,14 +119,20 @@
       close.addEventListener('click', () => host.remove());
       const description = document.createElement('p');
       description.setAttribute('role', 'status');
+      const retryButton = document.createElement('button');
+      retryButton.type = 'button';
+      retryButton.setAttribute('data-page-retry', '');
+      retryButton.textContent = '重试未完成段落';
+      retryButton.addEventListener('click', () => void translatePage());
       header.append(heading, close);
-      section.append(header, description);
+      section.append(header, description, retryButton);
       root.append(section);
       (document.fullscreenElement || document.documentElement).append(host);
-      notice = {host, heading, description};
+      notice = {host, heading, description, retryButton};
     }
     notice.heading.textContent = title;
     notice.description.textContent = text;
+    notice.retryButton.hidden = !retry;
     if (autoClose) noticeTimer = setTimeout(() => notice?.host.remove(), 5800);
   }
 
@@ -137,10 +149,13 @@
     return slices;
   }
 
-  async function request(texts, source, target, purpose, profileKey) {
+  async function request(texts, source, target, purpose, profileKey, webpage) {
     const feature = purpose === 'webpage' ? 'webpage' : purpose === 'subtitles' ? 'video' : 'selection';
-    const response = await globalThis.duizhaoTextTranslation.translate({texts, source, target, purpose, profileKey, feature});
-    if (!response?.ok) throw new Error(response?.error || '翻译服务暂时不可用，请重试。');
+    const response = await globalThis.duizhaoTextTranslation.translate({texts, source, target, purpose, profileKey, feature,
+      ...(webpage && {webpageRequestId: webpage.id})}, webpage?.signal);
+    if (!response?.ok) {
+      throw Object.assign(new Error(response?.error || '翻译服务暂时不可用，请重试。'), {permanent: response?.permanent === true});
+    }
     return response;
   }
 
@@ -279,10 +294,16 @@
   }
 
   function loadItems(chunk) {
-    const hosts = [];
+    const entries = [];
     for (const group of new Set(chunk.map(part => part.group))) {
       for (const {item} of group.plans) {
         if (!pageText.isCurrent(item, pageSource)) continue;
+        const current = loaders.get(item.key);
+        if (current) {
+          current.count += 1;
+          entries.push(current);
+          continue;
+        }
         const {host, root} = createHost('span', translationSheet);
         host.dataset.duizhao = 'page-loading';
         host.dataset.placement = 'inline';
@@ -294,16 +315,107 @@
         root.append(spinner);
         if (item.after) item.after.after(host);
         else item.element.append(host);
-        hosts.push(host);
-        loaders.add(host);
+        const entry = {key: item.key, host, count: 1};
+        entries.push(entry);
+        loaders.set(item.key, entry);
       }
     }
     return () => {
-      for (const host of hosts) {
-        host.remove();
-        loaders.delete(host);
+      for (const entry of entries) {
+        if (loaders.get(entry.key) !== entry || --entry.count) continue;
+        entry.host.remove();
+        loaders.delete(entry.key);
       }
     };
+  }
+
+  function cancelWebpageRequests() {
+    pageController?.abort();
+    pageController = undefined;
+    for (const id of webpageRequests) {
+      chrome.runtime.sendMessage({type: 'cancelWebpageTranslation', webpageRequestId: id}).catch(() => {});
+    }
+    webpageRequests.clear();
+  }
+
+  async function fetchWebpageChunk(chunk, signal) {
+    const clearLoaders = loadItems(chunk);
+    const texts = chunk.map(part => part.text);
+    try {
+      for (let attempt = 0; ; attempt += 1) {
+        signal.throwIfAborted();
+        const id = crypto.randomUUID();
+        webpageRequests.add(id);
+        try {
+          const response = await request(texts, 'en', pageTarget, 'webpage', pageProfileKey, {id, signal});
+          return Array.isArray(response.translations) && response.translations.length === texts.length ? response.translations : [];
+        } catch (error) {
+          if (attempt || error.permanent || signal.aborted ||
+              !/message (?:port|channel) closed|receiving end does not exist/i.test(error.message)) throw error;
+          chrome.runtime.sendMessage({type: 'cancelWebpageTranslation', webpageRequestId: id}).catch(() => {});
+          await new Promise(resolve => setTimeout(resolve, 250));
+        } finally {
+          webpageRequests.delete(id);
+        }
+      }
+    } finally {
+      clearLoaders();
+    }
+  }
+
+  async function runWebpageBatches(groups, signal, onProgress) {
+    const queue = [...groups.values()].flatMap(group => group.parts.map((text, index) => ({group, text, index})));
+    let cursor = 0;
+    let complete = 0;
+    let blockingError;
+
+    function accept(chunk, values) {
+      chunk.forEach(({group, index}, part) => {
+        const value = values[part];
+        group.values[index] = typeof value === 'string' && value.trim() ? value : null;
+        group.remaining -= 1;
+        if (group.remaining) return;
+        if (group.values.includes(null)) {
+          failedText.add(group.cacheKey);
+          if (failedText.size > 800) failedText.delete(failedText.values().next().value);
+          return;
+        }
+        translatedText.set(group.cacheKey, group.values);
+        if (translatedText.size > 800) translatedText.delete(translatedText.keys().next().value);
+        group.plans.forEach(plan => appendTranslation(plan, group.values));
+        complete += group.plans.length;
+      });
+      onProgress(complete);
+    }
+
+    async function consume() {
+      while (cursor < queue.length && !signal.aborted && !blockingError) {
+        const chunk = [];
+        let size = 0;
+        const limit = cursor === 0 ? 2 : 6;
+        while (cursor < queue.length && chunk.length < limit && (!chunk.length || size + queue[cursor].text.length <= 4000)) {
+          const next = queue[cursor++];
+          size += next.text.length;
+          chunk.push(next);
+        }
+        let values;
+        try {
+          values = await fetchWebpageChunk(chunk, signal);
+        } catch (error) {
+          if (signal.aborted) return;
+          if (error.permanent) {
+            blockingError ??= error;
+            return;
+          }
+          values = [];
+        }
+        if (signal.aborted) return;
+        accept(chunk, values);
+      }
+    }
+
+    await Promise.all(Array.from({length: webpageConcurrency}, consume));
+    return {complete, blockingError};
   }
 
   function applyPageMode(mode) {
@@ -320,14 +432,15 @@
     publishFrameState(pagePaused ? 'paused' : pageVisible ? 'active' : 'hidden');
   }
 
-  function publishFrameState(state) {
+  function publishFrameState(state, retry = false) {
     if (!topFrame) return;
     chrome.runtime.sendMessage({type: 'syncFramePageState', state, target: pageTarget, profileKey: pageProfileKey,
-      mode: pageMode, revision: ++frameRevision}).catch(() => {});
+      mode: pageMode, retry, revision: ++frameRevision}).catch(() => {});
   }
 
   function stopPage(state, announce = true) {
     pageRun += 1;
+    cancelWebpageRequests();
     translatingPage = false;
     pageVisible = state === 'paused';
     pagePaused = pageVisible;
@@ -336,7 +449,8 @@
     clearTimeout(scrollTimer);
     scanTimer = undefined;
     scanPending = false;
-    loaders.forEach(host => host.remove());
+    embeddedRetryPending = false;
+    loaders.forEach(({host}) => host.remove());
     loaders.clear();
     if (!pageVisible) translations.forEach(showRecord);
     floating?.updatePage(pagePaused ? 'paused' : 'ready');
@@ -364,6 +478,12 @@
   async function translatePage({automatic = false, target, profileKey} = {}) {
     if (translatingPage) return;
     const run = ++pageRun;
+    pageController = new AbortController();
+    const {signal} = pageController;
+    if (!automatic) {
+      failedText.clear();
+      if (notice && !notice.retryButton.hidden) notice.host.remove();
+    }
     pageVisible = true;
     pagePaused = false;
     translatingPage = true;
@@ -380,10 +500,11 @@
         translations.forEach(removeRecord);
         translations.clear();
         translatedText.clear();
+        failedText.clear();
         pageTarget = requestedTarget;
         pageProfileKey = requestedProfileKey;
       }
-      if (!automatic) publishFrameState('active');
+      if (!automatic) publishFrameState('active', true);
       const {items, roots} = pageText.collect(pageSource);
       pageObserver.disconnect();
       for (const root of roots) {
@@ -406,7 +527,7 @@
       for (const item of items) {
         if (translations.has(item.key)) continue;
         const plan = pagePlan(item);
-        if (!plan.parts.length) continue;
+        if (!plan.parts.length || failedText.has(plan.cacheKey)) continue;
         if (translatedText.has(plan.cacheKey)) {
           appendTranslation(plan, translatedText.get(plan.cacheKey));
           continue;
@@ -417,7 +538,8 @@
       const groups = new Map();
       for (const plan of visible.concat(elsewhere)) {
         const {cacheKey, parts} = plan;
-        if (!groups.has(cacheKey)) groups.set(cacheKey, {cacheKey, plans: [], parts, values: []});
+        if (!groups.has(cacheKey)) groups.set(cacheKey, {cacheKey, plans: [], parts,
+          remaining: parts.length, values: new Array(parts.length).fill(null)});
         groups.get(cacheKey).plans.push(plan);
       }
       const total = visible.length + elsewhere.length;
@@ -427,58 +549,36 @@
         }
         return;
       }
-      const queue = Array.from(groups.values()).flatMap(group => group.parts.map(text => ({group, text})));
-      let complete = 0;
-      const progress = () => {
+      const progress = complete => {
         if (!topFrame || automatic) return;
         floating.updatePage('translating', complete, total);
         if (!floating.enabled) showNotice('正在翻译网页', `已处理 ${complete} / ${total} 处文字`);
       };
-      progress();
-      for (let offset = 0; offset < queue.length;) {
-        const chunk = [];
-        let size = 0;
-        const maxItems = offset === 0 ? 2 : 8;
-        while (offset < queue.length && chunk.length < maxItems && size + queue[offset].text.length <= 4000) {
-          const next = queue[offset++];
-          size += next.text.length;
-          chunk.push(next);
-        }
-        const clearLoaders = loadItems(chunk);
-        let response;
-        try {
-          response = await request(chunk.map(item => item.text), 'en', pageTarget, 'webpage', pageProfileKey);
-        } finally {
-          clearLoaders();
-        }
-        if (run !== pageRun) return;
-        chunk.forEach(({group}, part) => {
-          group.values.push(response.translations[part]);
-          if (group.values.length === group.parts.length) {
-            translatedText.set(group.cacheKey, group.values);
-            if (translatedText.size > 800) translatedText.delete(translatedText.keys().next().value);
-            group.plans.forEach(plan => appendTranslation(plan, group.values));
-            complete += group.plans.length;
-          }
-        });
-        progress();
-        await new Promise(resolve => setTimeout(resolve, 25));
-        if (run !== pageRun) return;
-      }
-      if (topFrame && !automatic) showNotice('对照译', `已处理 ${complete} 处文字。`, true);
+      progress(0);
+      const {complete, blockingError} = await runWebpageBatches(groups, signal, progress);
+      if (run !== pageRun) return;
+      if (blockingError) throw blockingError;
+      if (topFrame && complete < total) {
+        showNotice('部分段落待翻译', `已处理 ${complete} 处，${total - complete} 处自动重试后仍未完成。`, false, true);
+      } else if (topFrame && !automatic) showNotice('对照译', `已处理 ${complete} 处文字。`, true);
     } catch (error) {
       if (run === pageRun) {
         stopPage('paused', false);
         if (topFrame) {
           publishFrameState('paused');
-          showNotice('网页翻译中断', error.message);
+          showNotice('网页翻译已暂停', error.message, false, true);
         }
       }
     } finally {
       if (run === pageRun) {
+        pageController = undefined;
         translatingPage = false;
         floating?.updatePage(pagePaused ? 'paused' : pageVisible ? 'shown' : 'ready');
-        if (scanPending) {
+        if (embeddedRetryPending && !pagePaused) {
+          embeddedRetryPending = false;
+          scanPending = false;
+          void translatePage({target: pageTarget, profileKey: pageProfileKey});
+        } else if (scanPending) {
           scanPending = false;
           queueScan();
         }
@@ -588,9 +688,9 @@
   let embeddedState;
   let embeddedVisible = false;
 
-  function receiveEmbeddedState({state, target, revision, profileKey, mode}) {
-    if (!Number.isSafeInteger(revision) || revision < (embeddedState?.revision ?? -1)) return;
-    embeddedState = {state, target, revision, profileKey};
+  function receiveEmbeddedState({state, target, revision, profileKey, mode, retry}) {
+    if (!Number.isSafeInteger(revision) || revision <= (embeddedState?.revision ?? -1)) return;
+    embeddedState = {state, target, revision, profileKey, retry: retry === true};
     applyPageMode(mode);
     applyEmbeddedState();
   }
@@ -602,8 +702,15 @@
       stopPage(state === 'paused' ? 'paused' : 'hidden', false);
       return;
     }
-    if (!embeddedVisible || (pageVisible && !pagePaused && (!target || target === pageTarget) &&
-        (profileKey === undefined || profileKey === pageProfileKey))) return;
+    if (!embeddedVisible) return;
+    const sameRun = pageVisible && !pagePaused && (!target || target === pageTarget) &&
+      (profileKey === undefined || profileKey === pageProfileKey);
+    if (sameRun && !embeddedState.retry) return;
+    embeddedState.retry = false;
+    if (sameRun && translatingPage) {
+      embeddedRetryPending = true;
+      return;
+    }
     if (translatingPage) stopPage('hidden', false);
     void translatePage({target, profileKey});
   }
@@ -616,6 +723,9 @@
     if (event.target.closest?.('a, button, summary, [aria-haspopup], [role="menuitem"]')) queueScan();
   }, true);
   window.addEventListener('resize', queueScan, {passive: true});
+  window.addEventListener('pagehide', () => {
+    if (translatingPage) stopPage('paused', false);
+  });
   window.addEventListener('scroll', event => {
     if (!pageVisible || pagePaused || pageText.isOwn(event.target)) return;
     clearTimeout(scrollTimer);

@@ -3,7 +3,9 @@
 
   async function getConfig(feature) {
     const config = await chrome.runtime.sendMessage({type: 'getPageTarget', feature});
-    if (!config?.ok) throw new Error(config?.error || '无法读取普通翻译设置。');
+    if (!config?.ok) {
+      throw Object.assign(new Error(config?.error || '无法读取普通翻译设置。'), {permanent: Boolean(config?.error)});
+    }
     return config;
   }
 
@@ -11,7 +13,7 @@
     const config = await getConfig(message.feature);
     signal?.throwIfAborted();
     if (message.profileKey !== undefined && config.profileKey !== message.profileKey) {
-      throw new Error('翻译引擎或模型配置已切换，请重新开始翻译。');
+      throw Object.assign(new Error('翻译引擎或模型配置已切换，请重新开始翻译。'), {permanent: true});
     }
     if (config.engine !== 'local') {
       return chrome.runtime.sendMessage({...message, profileKey: config.profileKey, type: 'translate'});
