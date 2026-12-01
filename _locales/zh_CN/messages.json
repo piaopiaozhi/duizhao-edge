@@ -1,0 +1,8 @@
+{
+  "extensionName": {
+    "message": "对照译 · 自带 API"
+  },
+  "extensionDescription": {
+    "message": "用浏览器本地翻译、微软翻译或自己的模型 API 双语阅读网页、PDF 和字幕。"
+  }
+}

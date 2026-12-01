@@ -1,8 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "对照译 · 自带 API",
+  "default_locale": "zh_CN",
+  "name": "__MSG_extensionName__",
   "version": "1.12.0",
-  "description": "用浏览器本地翻译、微软翻译或自己的模型 API 双语阅读网页、PDF 和字幕。",
+  "description": "__MSG_extensionDescription__",
+  "homepage_url": "https://github.com/piaopiaozhi/duizhao-edge",
   "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": ["https://www.youtube.com/*"],
   "optional_host_permissions": ["https://*/*", "http://*/*"],
