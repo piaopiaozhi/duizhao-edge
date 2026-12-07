@@ -95,7 +95,7 @@
     return node;
   }
 
-  function create({player, toolbar, onToggle, onModeChange, onFontChange, onLoadFile, onDownload}) {
+  function create({player, toolbar, onToggle, onPractice, onSentence, onModeChange, onFontChange, onLoadFile, onDownload}) {
     const toolbarSurface = surface('span', 'button', toolbarStyles);
     const panelSurface = surface('div', 'panel', panelStyles);
     const captionSurface = surface('div', 'captions', captionStyles);
@@ -130,6 +130,18 @@
     toggle.type = 'checkbox';
     toggleRow.append(element('span', '', '显示对照译字幕'), toggle);
 
+    const practiceRow = element('label', 'row');
+    const practice = element('input');
+    practice.type = 'checkbox';
+    practiceRow.append(element('span', '', '逐句精听 · 句末暂停'), practice);
+    const sentenceActions = element('div', 'actions');
+    for (const [label, direction] of [['← 上一句', -1], ['R 重听', 0], ['下一句 →', 1]]) {
+      const action = button(label);
+      action.addEventListener('click', () => onSentence(direction), listen);
+      sentenceActions.append(action);
+    }
+    const practiceHint = element('p', 'status', '等待带时间轴的字幕。也可导入 SRT 或 VTT。');
+
     const modeRow = element('label', 'row');
     const mode = element('select');
     for (const [value, label] of [['bilingual', '双语'], ['original', '仅原文'], ['translation', '仅译文']]) {
@@ -162,7 +174,7 @@
     actions.append(load, download, file);
     const status = element('p', 'status');
     status.setAttribute('role', 'status');
-    dialog.append(header, toggleRow, modeRow, fontRow, actions, status);
+    dialog.append(header, toggleRow, practiceRow, sentenceActions, practiceHint, modeRow, fontRow, actions, status);
     panelSurface.host.hidden = true;
     panelSurface.root.append(dialog);
 
@@ -258,7 +270,7 @@
 
     function showCaption(next) {
       cue = next;
-      const paired = state.mode !== 'bilingual' || Boolean(cue?.original && cue?.translation);
+      const paired = state.practice || state.mode !== 'bilingual' || Boolean(cue?.original && cue?.translation);
       const show = state.enabled && paired;
       const sourceText = show && state.mode !== 'translation' ? cue?.original || '' : '';
       const targetText = show && state.mode !== 'original' ? cue?.translation || '' : '';
@@ -274,6 +286,10 @@
     function update(next) {
       state = {...state, ...next};
       toggle.checked = state.enabled;
+      practice.checked = Boolean(state.practice);
+      sentenceActions.hidden = !state.practice;
+      practiceHint.hidden = !state.practice || state.timed;
+      for (const action of sentenceActions.children) action.disabled = !state.timed;
       trigger.dataset.enabled = String(state.enabled);
       mode.value = state.mode;
       download.disabled = !state.canDownload;
@@ -305,6 +321,20 @@
       }
     }, {...listen, capture: true});
     toggle.addEventListener('change', () => onToggle(toggle.checked), listen);
+    practice.addEventListener('change', () => onPractice(practice.checked), listen);
+    window.addEventListener('keydown', event => {
+      if (!state.practice || !state.timed || event.defaultPrevented || event.isComposing ||
+          event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const target = event.composedPath()[0];
+      if (target !== document.body && target !== document.documentElement && !player.contains(target)) return;
+      const control = target === panelSurface.host ? panelSurface.root.activeElement : target;
+      if (control?.isContentEditable || control?.closest?.('textarea, select, input:not([type="checkbox"]), [role="textbox"], [role="slider"]')) return;
+      const directions = {ArrowLeft: -1, ArrowRight: 1, r: 0, R: 0};
+      if (!Object.hasOwn(directions, event.key) || player.classList.contains('ad-showing')) return;
+      if (!event.repeat && !onSentence(directions[event.key])) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, {...listen, capture: true});
     mode.addEventListener('change', () => onModeChange(mode.value), listen);
     slider.addEventListener('input', () => setFontScale(Number(slider.value)), listen);
     slider.addEventListener('change', () => onFontChange(Number(slider.value)), listen);

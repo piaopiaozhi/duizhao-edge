@@ -20,7 +20,8 @@
   const ccButton = player => player.querySelector('button.ytp-subtitles-button');
 
   function showState(session) {
-    session.view.update({...preferences, loading: session.loading,
+    session.view.update({...preferences, loading: session.loading, practice: session.practice,
+      timed: hasTimedCues(session),
       status: session.translationError || (session.buffering ? '正在预译字幕…' : session.status),
       canDownload: session.cues.some(cue => session.translations.has(cue.text))});
   }
@@ -52,6 +53,7 @@
   }
 
   function stop(session, restore = true) {
+    resetSentence(session);
     session.run += 1;
     clearInterval(session.timer);
     clearTimeout(session.retryTimer);
@@ -91,6 +93,7 @@
     }
     clearTimeout(session.retryTimer);
     session.cues = cues;
+    resetSentence(session);
     session.source = source;
     session.language = language;
     session.loading = false;
@@ -240,9 +243,63 @@
     }
   }
 
+  function hasTimedCues(session) {
+    return session.source !== 'live' && session.cues.length > 0;
+  }
+
+  function resetSentence(session) {
+    clearTimeout(session.sentenceTimer);
+    session.sentenceTimer = undefined;
+    session.sentence = null;
+    session.sentenceStopped = false;
+    session.sentenceSeek = undefined;
+  }
+
+  function playSentence(session, direction) {
+    if (!active(session) || !session.practice || !hasTimedCues(session) ||
+        session.player.classList.contains('ad-showing')) return false;
+    const {video, cues} = session;
+    let index = session.sentence ? cues.indexOf(session.sentence) : timeline.activeIndex(cues, video.currentTime);
+    if (index >= 0) index += direction;
+    else {
+      index = timeline.firstAtOrAfter(cues, video.currentTime);
+      if (direction < 0 || (direction === 0 && index === cues.length)) index--;
+    }
+    const cue = cues[index];
+    if (!cue) return true;
+    resetSentence(session);
+    session.sentence = cue;
+    session.sentenceSeek = cue.start;
+    video.currentTime = cue.start;
+    video.play().catch(() => {});
+    return true;
+  }
+
+  function followSentence(session, time, index) {
+    const {video} = session;
+    if (session.sentenceStopped && video.paused) return session.sentence;
+    if (session.sentenceStopped) resetSentence(session);
+    session.sentence ??= session.cues[index];
+    const cue = session.sentence;
+    if (!cue || video.paused) return cue;
+    if (time >= cue.end) {
+      clearTimeout(session.sentenceTimer);
+      session.sentenceTimer = undefined;
+      session.sentenceStopped = true;
+      video.pause();
+    } else if (session.sentenceTimer === undefined) {
+      session.sentenceTimer = setTimeout(() => {
+        session.sentenceTimer = undefined;
+        tick(session);
+      }, Math.max(10, (cue.end - time) * 1000 / (video.playbackRate || 1)));
+    }
+    return cue;
+  }
+
   function tick(session) {
     if (!active(session)) return;
     if (session.player.classList.contains('ad-showing')) {
+      if (!session.wasAd) resetSentence(session);
       if (!session.wasAd && session.source === 'live') clearLive(session);
       session.wasAd = true;
       setNativeLayer(session, false);
@@ -265,9 +322,10 @@
     const live = session.source === 'live';
     if (live) tapLiveCaptions(session, time, now);
     const index = live ? -1 : timeline.activeIndex(session.cues, time);
-    const cue = live ? untimedCaption(session, time) : session.cues[index];
+    let cue = live ? untimedCaption(session, time) : session.cues[index];
+    if (session.practice && hasTimedCues(session)) cue = followSentence(session, time, index);
     const translation = cue && session.translations.get(cue.text);
-    session.view.showCaption(cue && (translation || preferences.mode === 'original') ? {original: cue.text, translation} : null);
+    session.view.showCaption(cue && (translation || preferences.mode === 'original' || session.practice) ? {original: cue.text, translation} : null);
     if (canTranslate(session, now)) prefetch(session, time, index);
     const buffering = preferences.mode !== 'original' && Boolean(!session.blocked &&
       (cue && !translation || session.requests.size && !session.translations.size));
@@ -390,6 +448,7 @@
     savePreferences({enabled});
     if (enabled) void start(binding);
     else {
+      binding.practice = false;
       stop(binding);
       showState(binding);
     }
@@ -419,6 +478,14 @@
     const session = {id, player, video, toolbar, events: new AbortController(), run: 0, cues: [],
       translations: new Map(), requests: new Map(), status: '', loading: false};
     session.view = createView({player, toolbar, onToggle: setEnabled,
+      onPractice: enabled => {
+        resetSentence(session);
+        session.practice = enabled;
+        if (enabled && !preferences.enabled) setEnabled(true);
+        showState(session);
+        tick(session);
+      },
+      onSentence: direction => playSentence(session, direction),
       onModeChange: mode => {
         savePreferences({mode});
         if (mode === 'original') cancelBatches(session);
@@ -431,12 +498,21 @@
     binding = session;
     video.addEventListener('seeking', () => {
       const time = video.currentTime;
+      if (session.sentenceSeek === undefined || Math.abs(time - session.sentenceSeek) > 0.05) resetSentence(session);
       if (session.source === 'live') clearLive(session);
       else cancelBatches(session, batch => batch.end >= time && batch.start <= time + 24);
       session.view.showCaption(null);
     }, {signal: session.events.signal});
-    for (const event of ['seeked', 'ratechange', 'playing']) {
-      video.addEventListener(event, () => tick(session), {signal: session.events.signal});
+    video.addEventListener('seeked', () => {
+      session.sentenceSeek = undefined;
+      tick(session);
+    }, {signal: session.events.signal});
+    for (const event of ['ratechange', 'playing', 'pause', 'ended']) {
+      video.addEventListener(event, () => {
+        clearTimeout(session.sentenceTimer);
+        session.sentenceTimer = undefined;
+        tick(session);
+      }, {signal: session.events.signal});
     }
     showState(session);
     if (preferences.enabled) void start(session);

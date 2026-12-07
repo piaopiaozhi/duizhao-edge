@@ -26,20 +26,27 @@ const textFeatureLabels = {
 const textRouteEngines = ['default', 'ai', 'microsoft', 'local'];
 const defaultTextRoute = Object.freeze({engine: 'default'});
 
-function subtitleRequestKey(id, sender) {
-  if (typeof id !== 'string' || !/^[a-z0-9_-]{1,48}$/i.test(id) ||
-      sender.frameId !== 0 || !Number.isInteger(sender.tab?.id)) return '';
+function validateSubtitleRequest(id, sender) {
+  if (typeof id !== 'string' || !/^[a-z0-9_-]{1,48}$/i.test(id)) return {reason: 'invalid-request-id'};
+  if (sender.frameId !== 0) return {reason: 'invalid-frame'};
+  if (!Number.isInteger(sender.tab?.id)) return {reason: 'invalid-tab-id'};
+
+  let page;
+  let tab;
   try {
-    const page = new URL(sender.url);
-    const tab = new URL(sender.tab.url || sender.url);
-    if (page.origin !== 'https://www.youtube.com' || tab.origin !== page.origin ||
-        page.pathname !== '/watch' || tab.pathname !== '/watch' ||
-        !/^[a-z0-9_-]{11}$/i.test(page.searchParams.get('v') || '') ||
-        !/^[a-z0-9_-]{11}$/i.test(tab.searchParams.get('v') || '')) return '';
-    return JSON.stringify([sender.tab.id, sender.documentId || page.href, id]);
+    page = new URL(sender.url);
+    tab = new URL(sender.tab.url || sender.url);
   } catch {
-    return '';
+    return {reason: page ? 'invalid-tab-url' : 'invalid-sender-url'};
   }
+  if (page.origin !== 'https://www.youtube.com') return {reason: 'invalid-sender-origin'};
+  if (tab.origin !== page.origin) return {reason: 'invalid-tab-origin'};
+  if (page.pathname !== '/watch') return {reason: 'invalid-sender-path'};
+  if (tab.pathname !== '/watch') return {reason: 'invalid-tab-path'};
+  const validVideoId = /^[a-z0-9_-]{11}$/i;
+  if (!validVideoId.test(page.searchParams.get('v') || '')) return {reason: 'invalid-sender-video-id'};
+  if (!validVideoId.test(tab.searchParams.get('v') || '')) return {reason: 'invalid-tab-video-id'};
+  return {key: JSON.stringify([sender.tab.id, sender.documentId || page.href, id])};
 }
 
 function webpageRequestKey(id, sender) {
@@ -825,7 +832,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const isExtensionPage = sender.url?.startsWith(extensionOrigin);
   const {type} = message;
   if (type === 'cancelYouTubeTranslation') {
-    const key = subtitleRequestKey(message.subtitleRequestId, sender);
+    const {key} = validateSubtitleRequest(message.subtitleRequestId, sender);
     if (key) subtitleRequests.get(key)?.abort(new Error('字幕翻译已取消。'));
     respond({ok: Boolean(key)});
     return;
@@ -852,11 +859,18 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   let webpageKey;
   let requestSignal;
   if (type === 'translate' && message.subtitleRequestId !== undefined) {
-    subtitleKey = subtitleRequestKey(message.subtitleRequestId, sender);
-    if (message.purpose !== 'subtitles' || message.webpageRequestId !== undefined || !subtitleKey || subtitleRequests.has(subtitleKey)) {
-      respond({ok: false, error: '无效的字幕翻译请求。'});
+    const validation = validateSubtitleRequest(message.subtitleRequestId, sender);
+    let reason;
+    if (message.purpose !== 'subtitles') reason = 'invalid-purpose';
+    else if (message.webpageRequestId !== undefined) reason = 'unexpected-webpage-request-id';
+    else if (validation.reason) reason = validation.reason;
+    else if (subtitleRequests.has(validation.key)) reason = 'duplicate-request-id';
+    if (reason) {
+      console.warn('[对照译] 拒绝 YouTube 字幕翻译请求', reason);
+      respond({ok: false, error: `无效的字幕翻译请求 [${reason}]。`});
       return;
     }
+    subtitleKey = validation.key;
     const controller = new AbortController();
     subtitleRequests.set(subtitleKey, controller);
     requestSignal = controller.signal;
