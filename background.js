@@ -58,7 +58,8 @@ function webpageRequestKey(id, sender) {
 function youtubePreferences(input) {
   return {
     enabled: input?.enabled === true,
-    mode: ['bilingual', 'translation', 'original'].includes(input?.mode) ? input.mode : 'bilingual',
+    pauseAfterSentence: input?.pauseAfterSentence !== false,
+    mode: ['bilingual', 'original', 'translation', 'hidden'].includes(input?.mode) ? input.mode : 'bilingual',
     fontScale: Number.isFinite(input?.fontScale) ? Math.min(1.5, Math.max(.8, input.fontScale)) : 1,
   };
 }

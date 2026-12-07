@@ -9,7 +9,7 @@
   const aheadSeconds = 55;
   const liveMaxDelay = 5;
 
-  let preferences = {enabled: false, mode: 'bilingual', fontScale: 1};
+  let preferences = {enabled: false, mode: 'bilingual', fontScale: 1, pauseAfterSentence: true};
   let binding;
   let mountTimer;
   let ready = false;
@@ -21,7 +21,7 @@
 
   function showState(session) {
     session.view.update({...preferences, loading: session.loading, practice: session.practice,
-      timed: hasTimedCues(session),
+      timed: hasTimedCues(session) || Boolean(session.speech?.available), practiceStatus: session.speech?.status,
       status: session.translationError || (session.buffering ? '正在预译字幕…' : session.status),
       canDownload: session.cues.some(cue => session.translations.has(cue.text))});
   }
@@ -53,6 +53,8 @@
   }
 
   function stop(session, restore = true) {
+    session.speech?.destroy();
+    session.speech = null;
     resetSentence(session);
     session.run += 1;
     clearInterval(session.timer);
@@ -95,6 +97,7 @@
     session.cues = cues;
     resetSentence(session);
     session.source = source;
+    syncSpeech(session);
     session.language = language;
     session.loading = false;
     session.status = source === 'file' ? '正在使用导入的字幕。' : '已读取带时间轴的字幕。';
@@ -168,7 +171,11 @@
   }
 
   function canTranslate(session, now) {
-    return preferences.mode !== 'original' && !session.blocked && now >= session.resumeAfter;
+    return needsTranslation() && !session.blocked && now >= session.resumeAfter;
+  }
+
+  function needsTranslation() {
+    return preferences.mode === 'bilingual' || preferences.mode === 'translation';
   }
 
   function translateBatch(session, cues) {
@@ -247,6 +254,18 @@
     return session.source !== 'live' && session.cues.length > 0;
   }
 
+  function syncSpeech(session) {
+    if (session.practice && active(session) && !hasTimedCues(session)) {
+      if (!session.speech) {
+        session.speech = globalThis.duizhaoSpeech.create(session.video, session.player, () => showState(session));
+        session.speech.start();
+      }
+    } else if (session.speech) {
+      session.speech.destroy();
+      session.speech = null;
+    }
+  }
+
   function resetSentence(session) {
     clearTimeout(session.sentenceTimer);
     session.sentenceTimer = undefined;
@@ -256,8 +275,9 @@
   }
 
   function playSentence(session, direction) {
-    if (!active(session) || !session.practice || !hasTimedCues(session) ||
+    if (!active(session) || !session.practice ||
         session.player.classList.contains('ad-showing')) return false;
+    if (!hasTimedCues(session)) return session.speech?.command(direction, preferences.pauseAfterSentence) || false;
     const {video, cues} = session;
     let index = session.sentence ? cues.indexOf(session.sentence) : timeline.activeIndex(cues, video.currentTime);
     if (index >= 0) index += direction;
@@ -268,7 +288,7 @@
     const cue = cues[index];
     if (!cue) return true;
     resetSentence(session);
-    session.sentence = cue;
+    session.sentence = preferences.pauseAfterSentence ? cue : null;
     session.sentenceSeek = cue.start;
     video.currentTime = cue.start;
     video.play().catch(() => {});
@@ -279,9 +299,9 @@
     const {video} = session;
     if (session.sentenceStopped && video.paused) return session.sentence;
     if (session.sentenceStopped) resetSentence(session);
-    session.sentence ??= session.cues[index];
     const cue = session.sentence;
-    if (!cue || video.paused) return cue;
+    if (!cue) return session.cues[index];
+    if (video.paused) return cue;
     if (time >= cue.end) {
       clearTimeout(session.sentenceTimer);
       session.sentenceTimer = undefined;
@@ -308,7 +328,7 @@
     }
     if (session.wasAd) {
       session.wasAd = false;
-      if (session.source) setNativeLayer(session, true);
+      if (session.source || preferences.mode === 'hidden') setNativeLayer(session, true);
     }
     if (session.waitingForVideo) void findSource(session, session.run);
     if (!session.source) return;
@@ -327,7 +347,7 @@
     const translation = cue && session.translations.get(cue.text);
     session.view.showCaption(cue && (translation || preferences.mode === 'original' || session.practice) ? {original: cue.text, translation} : null);
     if (canTranslate(session, now)) prefetch(session, time, index);
-    const buffering = preferences.mode !== 'original' && Boolean(!session.blocked &&
+    const buffering = needsTranslation() && Boolean(!session.blocked &&
       (cue && !translation || session.requests.size && !session.translations.size));
     if (session.buffering !== buffering) {
       session.buffering = buffering;
@@ -382,6 +402,8 @@
 
   async function start(session) {
     stop(session);
+    syncSpeech(session);
+    if (preferences.mode === 'hidden') setNativeLayer(session, true);
     const run = session.run;
     session.loading = true;
     session.status = '正在读取字幕轨道…';
@@ -482,13 +504,31 @@
         resetSentence(session);
         session.practice = enabled;
         if (enabled && !preferences.enabled) setEnabled(true);
+        else syncSpeech(session);
         showState(session);
         tick(session);
       },
       onSentence: direction => playSentence(session, direction),
+      onPauseAfterSentence: pauseAfterSentence => {
+        savePreferences({pauseAfterSentence});
+        if (!pauseAfterSentence) {
+          resetSentence(session);
+          session.speech?.resetTarget();
+        }
+        showState(session);
+      },
+      onSpace: () => {
+        resetSentence(session);
+        session.speech?.resetTarget();
+        if (video.paused) video.play().catch(() => {});
+        else video.pause();
+      },
       onModeChange: mode => {
         savePreferences({mode});
-        if (mode === 'original') cancelBatches(session);
+        if (!needsTranslation()) cancelBatches(session);
+        if (preferences.enabled && !session.player.classList.contains('ad-showing')) {
+          setNativeLayer(session, mode === 'hidden' || Boolean(session.source));
+        }
         session.liveVisible = null;
         showState(session);
         tick(session);
