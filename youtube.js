@@ -186,7 +186,7 @@
     const controller = new AbortController();
     session.requests.set(subtitleRequestId, {texts, start: cues[0].start, end: cues.at(-1).end, controller});
     const current = () => active(session, run) && session.requests.has(subtitleRequestId);
-    globalThis.duizhaoTextTranslation.translate({feature: 'video', purpose: 'subtitles', subtitleRequestId, texts,
+    globalThis.duizhaoTextTranslation.translate({feature: 'video', purpose: 'subtitles', videoId: session.id, subtitleRequestId, texts,
       source: session.language, target: session.target, profileKey: session.profileKey}, controller.signal).then(result => {
       if (!current()) return;
       if (!result?.ok || !Array.isArray(result.translations) || result.translations.length !== texts.length) {
