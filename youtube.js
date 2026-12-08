@@ -1,6 +1,8 @@
 (() => {
   if (globalThis.duizhaoYouTube || window.top !== window) return;
   const timeline = globalThis.duizhaoYouTubeTimeline;
+  const bili = globalThis.duizhaoBilibili;
+  const toolbarSelector = bili?.toolbarSelector || '.ytp-right-controls';
   const createView = globalThis.duizhaoYouTubeUI?.create;
   if (!timeline || !createView) return;
 
@@ -16,7 +18,7 @@
   let navigating = false;
   let preferenceWrites = Promise.resolve();
 
-  const videoId = () => location.pathname === '/watch' && new URL(location.href).searchParams.get('v');
+  const videoId = bili?.videoId || (() => location.pathname === '/watch' && new URL(location.href).searchParams.get('v'));
   const ccButton = player => player.querySelector('button.ytp-subtitles-button');
 
   function showState(session) {
@@ -53,6 +55,7 @@
   }
 
   function stop(session, restore = true) {
+    session.biliRequest?.abort();
     session.speech?.destroy();
     session.speech = null;
     resetSentence(session);
@@ -175,7 +178,7 @@
   }
 
   function needsTranslation() {
-    return preferences.mode === 'bilingual' || preferences.mode === 'translation';
+    return !bili && (preferences.mode === 'bilingual' || preferences.mode === 'translation');
   }
 
   function translateBatch(session, cues) {
@@ -257,7 +260,8 @@
   function syncSpeech(session) {
     if (session.practice && active(session) && !hasTimedCues(session)) {
       if (!session.speech) {
-        session.speech = globalThis.duizhaoSpeech.create(session.video, session.player, () => showState(session));
+        session.speech = globalThis.duizhaoSpeech.create(session.video, session.player, () => showState(session),
+          bili && session.player.querySelector('audio[src]') || session.video);
         session.speech.start();
       }
     } else if (session.speech) {
@@ -416,7 +420,7 @@
     session.blocked = false;
     session.resumeAfter = 0;
     showState(session);
-    try {
+    if (!bili) try {
       const settings = await globalThis.duizhaoTextTranslation.getConfig('video');
       if (!active(session, run)) return;
       if (session.profileKey !== settings?.profileKey || session.target !== settings?.target) session.translations.clear();
@@ -434,7 +438,19 @@
       installTimeline(session, session.localCues, 'file');
       return;
     }
-    await findSource(session, run);
+    if (!bili) return findSource(session, run);
+    if (readNativeTrack(session)) return;
+    session.biliRequest = new AbortController();
+    try {
+      const cues = await bili.readTrack(session.id, session.biliRequest.signal);
+      if (!active(session, run)) return;
+      if (installTimeline(session, cues, 'track')) return;
+    } catch {
+      if (!active(session, run)) return;
+    }
+    session.loading = false;
+    session.status = '没有可读取的字幕轨，可按语音停顿精听或导入字幕。';
+    showState(session);
   }
 
   async function importFile(session, file) {
@@ -487,11 +503,12 @@
   function mount() {
     if (!ready || navigating) return;
     const id = videoId();
-    const player = document.querySelector('#movie_player');
-    const video = player?.querySelector('video');
-    const toolbar = player?.querySelector('.ytp-right-controls');
+    const player = bili ? document.querySelector('.bpx-player-container') || document.querySelector('#bilibili-player') :
+      document.querySelector('#movie_player');
+    const video = bili ? bili.findVideo(player) : player?.querySelector('video');
+    const toolbar = player?.querySelector(toolbarSelector);
     if (binding && (binding.id !== id || binding.player !== player || binding.video !== video)) unbind();
-    if (!id || !/^[\w-]{11}$/.test(id) || !video) return;
+    if (!id || (!bili && !/^[\w-]{11}$/.test(id)) || !video) return;
     if (binding) {
       binding.toolbar = toolbar;
       binding.view.setToolbar(toolbar);
@@ -499,10 +516,12 @@
     }
     const session = {id, player, video, toolbar, events: new AbortController(), run: 0, cues: [],
       translations: new Map(), requests: new Map(), status: '', loading: false};
-    session.view = createView({player, toolbar, onToggle: setEnabled,
+    session.practice = Boolean(bili && preferences.enabled);
+    session.view = createView({player, toolbar, listeningOnly: Boolean(bili), onToggle: setEnabled,
       onPractice: enabled => {
         resetSentence(session);
         session.practice = enabled;
+        if (bili && !enabled) setEnabled(false);
         if (enabled && !preferences.enabled) setEnabled(true);
         else syncSpeech(session);
         showState(session);
@@ -567,8 +586,8 @@
   document.addEventListener('yt-navigate-finish', () => {navigating = false; queueMount();});
   window.addEventListener('popstate', queueMount);
   new MutationObserver(records => {
-    if (!binding || !binding.player.isConnected || !binding.video.isConnected ||
-        binding.player.querySelector('.ytp-right-controls') !== binding.toolbar ||
+    if (!binding || !binding.player.isConnected || !binding.video.isConnected || (bili && binding.id !== videoId()) ||
+        binding.player.querySelector(toolbarSelector) !== binding.toolbar ||
         !binding.player.querySelector('[data-duizhao="youtube-button"]') ||
         records.some(record => record.target === binding.player || record.target.classList?.contains('ytp-chrome-bottom'))) queueMount();
   }).observe(document.documentElement, {childList: true, subtree: true});
@@ -576,5 +595,6 @@
   globalThis.duizhaoYouTube = {toggle() {mount(); if (!binding) return false; setEnabled(!preferences.enabled); return true;}};
   chrome.runtime.sendMessage({type: 'getYouTubePreferences'}).then(result => {
     if (result?.ok) preferences = {...preferences, ...result.preferences};
+    if (bili && preferences.mode !== 'hidden') preferences.mode = 'original';
   }).catch(() => {}).finally(() => {ready = true; mount();});
 })();

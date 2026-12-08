@@ -95,7 +95,7 @@
     return node;
   }
 
-  function create({player, toolbar, onToggle, onPractice, onSentence, onPauseAfterSentence, onSpace, onModeChange, onFontChange, onLoadFile, onDownload}) {
+  function create({player, toolbar, listeningOnly, onToggle, onPractice, onSentence, onPauseAfterSentence, onSpace, onModeChange, onFontChange, onLoadFile, onDownload}) {
     const toolbarSurface = surface('span', 'button', toolbarStyles);
     const panelSurface = surface('div', 'panel', panelStyles);
     const captionSurface = surface('div', 'captions', captionStyles);
@@ -108,18 +108,18 @@
     let state = {enabled: false, loading: false, mode: 'bilingual', fontScale: 1, canDownload: false, status: ''};
 
     const trigger = button('', 'trigger');
-    trigger.title = '对照译 · 视频字幕';
+    trigger.title = listeningOnly ? '对照译 · 逐句精听' : '对照译 · 视频字幕';
     trigger.setAttribute('aria-label', trigger.title);
     trigger.setAttribute('aria-haspopup', 'dialog');
     trigger.setAttribute('aria-expanded', 'false');
-    trigger.append(element('span', '', '译'));
+    trigger.append(element('span', '', listeningOnly ? '听' : '译'));
     toolbarSurface.root.append(trigger);
 
     const dialog = element('section', 'dialog');
     dialog.setAttribute('role', 'dialog');
     dialog.setAttribute('aria-labelledby', 'title');
     const header = element('header');
-    const title = element('h2', '', '视频字幕');
+    const title = element('h2', '', listeningOnly ? '逐句精听' : '视频字幕');
     title.id = 'title';
     const close = button('×', 'close');
     close.setAttribute('aria-label', '关闭字幕设置');
@@ -149,6 +149,7 @@
     const modeRow = element('label', 'row');
     const mode = element('select');
     for (const [value, label] of [['bilingual', '双语'], ['original', '仅原文'], ['translation', '仅译文'], ['hidden', '无字幕']]) {
+      if (listeningOnly && (value === 'bilingual' || value === 'translation')) continue;
       const option = element('option', '', label);
       option.value = value;
       mode.append(option);
@@ -179,6 +180,7 @@
     const status = element('p', 'status');
     status.setAttribute('role', 'status');
     dialog.append(header, toggleRow, practiceRow, pauseRow, sentenceActions, practiceHint, modeRow, fontRow, actions, status);
+    toggleRow.hidden = download.hidden = Boolean(listeningOnly);
     panelSurface.host.hidden = true;
     panelSurface.root.append(dialog);
 
@@ -259,7 +261,7 @@
       trigger.setAttribute('aria-expanded', String(next));
       if (next) {
         layout();
-        toggle.focus({preventScroll: true});
+        (listeningOnly ? practice : toggle).focus({preventScroll: true});
       } else if (restoreFocus && trigger.isConnected) {
         trigger.focus({preventScroll: true});
       }

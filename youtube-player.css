@@ -1,3 +1,8 @@
 #movie_player[data-duizhao-youtube-captions] .ytp-caption-window-container {
   visibility: hidden !important;
 }
+
+[data-duizhao-youtube-captions] .bpx-player-subtitle-wrap,
+[data-duizhao-youtube-captions] .bpx-player-subtitle-panel-text {
+  visibility: hidden !important;
+}

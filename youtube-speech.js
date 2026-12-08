@@ -1,6 +1,6 @@
 (() => {
   // Analyse a copy of the player's audio. The video keeps its normal output.
-  function create(video, player, notify) {
+  function create(video, player, notify, audioSource = video) {
     const cues = [];
     const events = new AbortController();
     const listen = {signal: events.signal};
@@ -100,7 +100,7 @@
       try {
         context = new AudioContext();
         resumeAudio();
-        stream = video.captureStream();
+        stream = audioSource.captureStream();
         stream.addEventListener('addtrack', attachAudio, listen);
         stream.addEventListener('removetrack', attachAudio, listen);
         attachAudio();

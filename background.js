@@ -71,16 +71,19 @@ function youtubePreferences(input) {
 async function handleYouTube(message, sender) {
   const origin = 'https://www.youtube.com';
   const url = new URL(sender.tab?.url || sender.url);
-  if (sender.frameId !== 0 || new URL(sender.url).origin !== origin || url.origin !== origin) {
+  const biliPreferences = url.origin === 'https://www.bilibili.com' &&
+    ['getYouTubePreferences', 'setYouTubePreferences'].includes(message.type);
+  if (sender.frameId !== 0 || new URL(sender.url).origin !== url.origin || (!biliPreferences && url.origin !== origin)) {
     throw new Error('此功能用于 YouTube 播放页。');
   }
   if (message.type === 'getYouTubePreferences') {
-    const {youTubePreferences: stored} = await chrome.storage.local.get('youTubePreferences');
-    return {preferences: youtubePreferences(stored)};
+    const key = biliPreferences ? 'bilibiliPreferences' : 'youTubePreferences';
+    const stored = await chrome.storage.local.get(key);
+    return {preferences: youtubePreferences(stored[key])};
   }
   if (message.type === 'setYouTubePreferences') {
     const preferences = youtubePreferences(message.preferences);
-    await chrome.storage.local.set({youTubePreferences: preferences});
+    await chrome.storage.local.set({[biliPreferences ? 'bilibiliPreferences' : 'youTubePreferences']: preferences});
     return {preferences};
   }
   const videoId = url.searchParams.get('v');

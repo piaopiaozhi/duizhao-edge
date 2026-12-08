@@ -14,7 +14,7 @@ REQUIRED = (
     "grammar-view.js", "local-translation.js", "microsoft-engine.js",
     "page-control-label.js", "page-text.js", "text-translation-client.js",
     "web-terms.js", "webpage-recovery.js", "tool.css",
-    "youtube-native-captions.js", "youtube-page.js", "youtube-player.css",
+    "youtube-native-captions.js", "youtube-page.js", "youtube-player.css", "bilibili-listening.js",
     "youtube-timeline.js", "youtube-speech.js", "youtube-ui.js", "youtube.js",
     "pdf-vendor/LICENSE", "pdf-vendor/README.txt", "pdf-vendor/pdf.min.mjs",
     "pdf-vendor/pdf.worker.min.mjs", "pdf-vendor/cmaps/LICENSE",
